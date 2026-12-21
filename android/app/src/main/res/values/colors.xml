@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vantablack_background">#000000</color>
+    <color name="vantablack_foreground">#FFFFFF</color>
+    <color name="vantablack_accent">#8D8D8D</color>
+    <color name="vantablack_selection">#1A1A1A</color>
+
+    <color name="zxing_viewfinder_laser">@color/vantablack_foreground</color>
+    <color name="zxing_possible_result_points">@color/vantablack_accent</color>
+</resources>

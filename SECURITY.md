@@ -1,13 +1,28 @@
 # Segurança e privacidade
 
-A versão 0.1.0 é uma prévia. Se encontrar uma vulnerabilidade, use o [canal privado do GitHub](https://github.com/limaenz/central-app/security/advisories/new). Se o canal estiver indisponível, abra uma issue pedindo contato privado e deixe os detalhes para esse contato.
+## Como relatar uma vulnerabilidade
 
-Descreva a versão, o componente, o impacto e como reproduzir o comportamento com dados fictícios. Exclua tokens, códigos de pareamento, dados de contas, endereços privados, mensagens reais e capturas de abas de trabalho.
+Use o [relato privado no GitHub](https://github.com/limaenz/central-app/security/advisories/new). Se o formulário privado estiver indisponível, abra uma [issue](https://github.com/limaenz/central-app/issues) pedindo um canal de contato privado e reserve os detalhes para esse canal. [Como funciona o relato privado no GitHub](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing/privately-reporting-a-security-vulnerability)
+
+Informe a versão afetada, o componente, o impacto e uma forma de reproduzir com dados fictícios. Remova credenciais, tokens, convites e códigos de pareamento, nomes de contas, endereços privados, mensagens reais e imagens de abas de trabalho. Combine a divulgação com os mantenedores pelo canal privado.
 
 ## Como os dados circulam
 
-- A extensão usa as abas selecionadas nos domínios do Teams e do Outlook. A autenticação permanece no navegador. A Central não solicita senha da Microsoft, não lê cookies de sessão e não usa o Microsoft Graph. A extensão e o APK não incluem coleta de telemetria.
-- A extensão conversa com a ponte local via Native Messaging e socket Unix restrito ao usuário. A API usa HTTP no loopback por padrão e exige TLS para escutar fora dele. No modo Tailscale, o HTTPS pode ser terminado pelo Serve dentro da tailnet.
-- A ponte mantém no Fedora um banco SQLite que inclui títulos, prévias, identificadores e eventos recentes. O arquivo está num diretório de estado de acesso restrito. A SQLite do projeto não tem uma camada própria de criptografia. Dispositivos e operações de envio são registrados para autenticação e deduplicação. O texto das respostas não é persistido pela ponte.
-- O código de pareamento tem uso único, expira em dez minutos e é invalidado após oito tentativas erradas. A ponte armazena um hash do token do aparelho. O APK protege o token e a referência de uma resposta pendente com Android Keystore. Lista, histórico e rascunhos ficam em memória durante a sessão do APK.
-- Use a Central apenas com autorização para esse uso das abas de trabalho e mantenha o endpoint remoto restrito aos aparelhos autorizados. Em caso de perda do telefone, execute `python3 -m bridge revoke-all` na mesma configuração usada ao iniciar a ponte. Isso revoga todos os aparelhos emparelhados.
+- A extensão usa as abas explicitamente vinculadas nos domínios do Teams e do Outlook. A sessão da Microsoft permanece no navegador. A Central não coleta senhas da Microsoft ou cookies de sessão e não usa Microsoft Graph. O app e a extensão funcionam sem coleta de telemetria.
+- A extensão se comunica com a ponte via Native Messaging. No Linux, a comunicação local usa um socket Unix restrito ao usuário. No Windows, usa loopback autenticado pelo perfil. A API escuta em HTTP no loopback por padrão e exige TLS para escutar fora dele. No modo Tailscale, o Serve recebe o HTTPS na rede privada e encaminha para o serviço local.
+- A ponte mantém identificadores, títulos, prévias, metadados e avisos em SQLite no diretório de estado do usuário. Itens expiram 24 horas após a última observação e avisos expiram 24 horas após a criação. As impressões de revisões usadas para deduplicação podem durar até 30 dias. O diretório tem acesso restrito ao usuário. O SQLite utilizado pela ponte grava os dados sem uma camada própria de criptografia.
+- O corpo e o histórico são consultados sob demanda. O texto de resposta passa pela ponte durante o envio. A ponte guarda o identificador, o estado e uma impressão da tentativa para reconhecer repetições. Trocar o vínculo de uma origem invalida os itens e avisos do vínculo anterior.
+- A consulta de busca local fica na Central. A ação **Buscar na aba** envia o termo para o serviço da aba, que pode armazená-lo conforme suas próprias regras. A Central mantém o resultado dessa busca separado da caixa sincronizada.
+- O Android usa o Keystore para proteger a credencial de pareamento, a referência de uma tentativa pendente e as visões salvas. A lista, o histórico carregado e os rascunhos ficam em memória durante o uso. Os avisos exibem contagens de atividade por origem.
+
+## Pareamento e revogação
+
+A ponte guarda hashes do token do aparelho e do código de pareamento. O código expira em dez minutos, é consumido no primeiro pareamento e é invalidado depois de oito tentativas erradas. Um novo código substitui o anterior. Mantenha o convite e o QR em canal privado.
+
+Em caso de perda do aparelho, execute o comando no mesmo perfil de usuário e diretório de estado usados pela ponte. Ele revoga todos os aparelhos pareados. Gere um convite novo para os que devem voltar a acessar.
+
+```sh
+python3 -m bridge revoke-all
+```
+
+No Windows, use `py -3 -m bridge revoke-all`. Confira as opções de rede privada e HTTPS no [guia de instalação](docs/INSTALACAO.md).

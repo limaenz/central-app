@@ -4,14 +4,12 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,18 +25,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,24 +41,25 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -73,9 +69,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableCentralEdgeToEdge()
         setContent {
             val state by central.state.collectAsState()
+            var inboxFilters by remember(state.pairing, state.bindingRevision) { mutableStateOf(InboxFilters()) }
+            val inboxList = rememberLazyListState()
             val permission = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission()
             ) {}
@@ -84,24 +82,24 @@ class MainActivity : ComponentActivity() {
                     checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                 ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light) {
+            CentralTheme {
                 BackHandler(enabled = state.detail != null) { central.close() }
+                BackHandler(enabled = state.editingPairing) { central.editPairing(false) }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
                         contentAlignment = Alignment.TopCenter) {
                         Column(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
                             val detail = state.detail
                             when {
-                                state.pairing == null -> PairScreen(state) { url, code, tailscale ->
-                                    central.pair(url, code, tailscale)
-                                }
+                                state.pairing == null || state.editingPairing -> PairScreen(state, central)
                                 detail != null -> DetailScreen(state, detail, central)
-                                else -> InboxScreen(state, central, requestNotifications)
+                                else -> InboxScreen(state, central, requestNotifications, inboxFilters, inboxList, { inboxFilters = it })
                             }
                         }
                     }
                 }
             }
+            LaunchedEffect(inboxFilters) { inboxList.scrollToItem(0) }
             LaunchedEffect(state.pairing, state.connection) {
                 if (state.pairing != null && state.connection == Connection.Connected &&
                     Build.VERSION.SDK_INT >= 33 &&
@@ -122,145 +120,58 @@ class MainActivity : ComponentActivity() {
 
 }
 
-private val Light = lightColorScheme(
-    primary = Color(0xFF285D52), onPrimary = Color.White,
-    secondary = Color(0xFF4B635D), primaryContainer = Color(0xFFCEE9E1),
-    onPrimaryContainer = Color(0xFF103F35), background = Color(0xFFF6F8F4),
-    surface = Color(0xFFFCFDF9), onSurface = Color(0xFF19211D),
-    surfaceVariant = Color(0xFFEBF0EB), onSurfaceVariant = Color(0xFF45544C),
-    outline = Color(0xFF6F7D72),
-)
-private val Dark = darkColorScheme(
-    primary = Color(0xFFA4D6C8), onPrimary = Color(0xFF153D34),
-    primaryContainer = Color(0xFF27463D), onPrimaryContainer = Color(0xFFD4F0E5),
-    background = Color(0xFF101A16), surface = Color(0xFF17221D),
-    onSurface = Color(0xFFEDF3EC), surfaceVariant = Color(0xFF26352E),
-    onSurfaceVariant = Color(0xFFC4D1C6),
-)
-
 @Composable
-private fun PairScreen(state: CentralState, onPair: (String, String, Boolean) -> Unit) {
-    var endpoint by rememberSaveable { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var tailscale by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("Central", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-        Text("Conectar ao Fedora", style = MaterialTheme.typography.headlineSmall)
-        Text("Use o endereço do serviço e o código de pareamento exibido no computador.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!tailscale, { tailscale = false }, { Text("Rede local") }, enabled = !state.pairingBusy)
-            FilterChip(tailscale, { tailscale = true }, { Text("Tailscale") }, enabled = !state.pairingBusy)
-        }
-        OutlinedTextField(endpoint, { endpoint = it }, label = { Text("Endereço do Fedora") },
-            placeholder = { Text(if (tailscale) "https://fedora.rede.ts.net" else "https://fedora.local") },
-            singleLine = true, enabled = !state.pairingBusy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(code, { code = it }, label = { Text("Código de pareamento") },
-            singleLine = true, enabled = !state.pairingBusy,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth())
-        state.pairingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button({ onPair(endpoint, code, tailscale) }, enabled = !state.pairingBusy &&
-            endpoint.isNotBlank() && code.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
-            Text(if (state.pairingBusy) "Conectando…" else "Parear e conectar")
-        }
-    }
-}
-
-@Composable
-private fun InboxScreen(state: CentralState, central: Central, requestNotifications: () -> Unit) {
-    var source by rememberSaveable { mutableStateOf<Source?>(null) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    val visible = state.items.filter { source == null || it.source == source }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 22.dp, top = 15.dp, end = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Central", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            TextButton({ showSettings = true }) { Text("Configurações") }
-        }
-        ConnectionCard(state, central)
-        Row(Modifier.padding(start = 20.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(source == null, { source = null }, { Text("Todos") })
-            Source.entries.forEach { option ->
-                FilterChip(source == option, { source = option }, { Text(option.title) })
-            }
-        }
-        if (visible.isEmpty()) {
-            val message = when (state.connection) {
-                Connection.Paused -> "Conecte ao Fedora para atualizar a lista."
-                Connection.Connecting -> "Aguardando o Fedora…"
-                Connection.Connected -> "Nenhuma atividade recente" + (source?.let { " no ${it.title}." } ?: ".")
-                else -> "A atividade aparece quando a conexão voltar."
-            }
-            Box(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
-                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(visible, key = { it.id }) { item -> InboxRow(item) { central.open(item) } }
-            }
-        }
-    }
-    if (showSettings) {
-        AlertDialog(onDismissRequest = { showSettings = false },
-            title = { Text("Configurações") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Fedora: ${state.pairing?.endpoint?.url.orEmpty()}")
-                    Text(if (state.pairing?.endpoint?.tailscale == true) "Tailscale" else "Rede local")
-                    if (Build.VERSION.SDK_INT >= 33) TextButton(requestNotifications) { Text("Ativar notificações") }
-                }
-            },
-            confirmButton = { TextButton({ showSettings = false }) { Text("Fechar") } },
-            dismissButton = {
-                TextButton({ showSettings = false; central.forget() }) { Text("Remover pareamento") }
-            })
-    }
-}
-
-@Composable
-private fun ConnectionCard(state: CentralState, central: Central) {
+internal fun ConnectionCard(state: CentralState, central: Central) {
     val status = when (state.connection) {
-        Connection.Paused -> "Pausado"
-        Connection.Connecting -> "Conectando ao Fedora…"
-        Connection.Connected -> "Conectado ao Fedora"
-        Connection.Unreachable -> "Fedora indisponível"
-        Connection.InvalidPairing -> "Pareamento inválido"
+        Connection.Paused -> R.string.connection_paused
+        Connection.Connecting -> R.string.connection_connecting
+        Connection.Connected -> R.string.connection_connected
+        Connection.Unreachable -> R.string.connection_unreachable
+        Connection.InvalidPairing -> R.string.connection_invalid
     }
     Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(status, fontWeight = FontWeight.SemiBold)
-                    val line = state.connectionMessage ?: when {
+                    Text(stringResource(status), fontWeight = FontWeight.SemiBold)
+                    val line = state.connectionMessage?.let { stringResource(it) } ?: when {
                         state.checkedAt > 0L && state.connection != Connection.Connected ->
-                            "Última atualização: ${formatTime(state.checkedAt)}"
-                        state.connection == Connection.Paused -> "Sem novos avisos até reconectar"
-                        else -> if (state.pairing?.endpoint?.tailscale == true) "Tailscale" else "Rede local"
+                            stringResource(R.string.last_update, formatTime(state.checkedAt))
+                        state.connection == Connection.Paused -> stringResource(R.string.connection_no_alerts)
+                        else -> if (state.pairing?.endpoint?.tailscale == true) "Tailscale" else stringResource(R.string.local_network)
                     }
                     Text(line, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 when (state.connection) {
-                    Connection.Paused -> Button({ central.connect() }) { Text("Conectar") }
+                    Connection.Paused -> Button({ central.connect() }) { Text(stringResource(R.string.connect)) }
                     Connection.Unreachable -> Column(horizontalAlignment = Alignment.End) {
-                        TextButton({ central.connect() }) { Text("Tentar de novo") }
-                        TextButton(central::disconnect) { Text("Desconectar") }
+                        TextButton({ central.connect() }) { Text(stringResource(R.string.reconnect)) }
+                        TextButton(central::disconnect) { Text(stringResource(R.string.disconnect)) }
                     }
-                    Connection.InvalidPairing -> TextButton(central::forget) { Text("Parear novamente") }
-                    else -> OutlinedButton(central::disconnect) { Text("Desconectar") }
+                    Connection.InvalidPairing -> TextButton(central::forget) { Text(stringResource(R.string.pair_again)) }
+                    else -> OutlinedButton(central::disconnect) { Text(stringResource(R.string.disconnect)) }
                 }
             }
             if (state.connection == Connection.Connected) {
                 Source.entries.forEach { source ->
-                    if (state.sources[source] != "ready") {
-                        val description = if (state.sources[source] == "signed_out")
-                            "entre novamente no navegador do Fedora" else "aguardando a aba no Fedora"
-                        Text("${source.title}: $description", style = MaterialTheme.typography.bodySmall)
+                    val detail = state.sourceDetails[source]
+                    val description = when (detail?.state ?: state.sources[source]) {
+                        "ready" -> R.string.source_ready
+                        "signed_out" -> R.string.source_sign_in
+                        "frozen" -> R.string.source_frozen
+                        "discarded" -> R.string.source_discarded
+                        "stale" -> R.string.source_stale
+                        else -> R.string.source_waiting
+                    }
+                    if (detail != null || description != R.string.source_ready) {
+                        val statusText = stringResource(description)
+                        val lastUpdate = formatTime(detail?.lastSnapshot ?: 0L)
+                        val summary = if (lastUpdate.isEmpty()) statusText else
+                            stringResource(R.string.source_state_refresh, statusText, lastUpdate)
+                        Text(stringResource(R.string.source_status, source.title, summary),
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -269,26 +180,43 @@ private fun ConnectionCard(state: CentralState, central: Central) {
 }
 
 @Composable
-private fun InboxRow(item: InboxItem, open: () -> Unit) {
+internal fun InboxRow(item: InboxItem, showObserved: Boolean, open: () -> Unit) {
     Card(onClick = open, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             val teams = item.source == Source.Teams
-            Surface(color = if (teams) Color(0xFFE7E5F3) else Color(0xFFDDEBF0),
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer,
                 shape = RoundedCornerShape(10.dp), modifier = Modifier.size(37.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(if (teams) "T" else "O", fontWeight = FontWeight.Bold,
-                        color = if (teams) Color(0xFF4B3677) else Color(0xFF154957))
+                        color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(item.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (item.timestamp > 0) Text(formatTime(item.timestamp),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Text(item.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val metadata = listOfNotNull(item.metadata.sender, item.metadata.folder, item.metadata.section)
+                    .distinct().joinToString(" · ")
+                if (metadata.isNotEmpty()) Text(metadata, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (item.preview.isNotBlank()) Text(item.preview, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val time = when {
+                    item.timestamp > 0L -> formatTime(item.timestamp)
+                    item.metadata.civilTime != null -> stringResource(R.string.inbox_mail_time,
+                        formatCivilTime(item.metadata.civilTime))
+                    else -> stringResource(R.string.inbox_time_unknown)
+                }
+                val labels = buildList {
+                    if (showObserved && item.observedAt > 0L) {
+                        add(stringResource(R.string.inbox_observed_at, formatTime(item.observedAt)))
+                    }
+                    add(time)
+                    if (item.metadata.readState == "unread") add(stringResource(R.string.inbox_unread))
+                    if (item.metadata.hasAttachment == true) add(stringResource(R.string.inbox_attachment))
+                    if (item.metadata.flagged == true) add(stringResource(R.string.inbox_flagged))
+                    if (item.metadata.muted == true) add(stringResource(R.string.inbox_muted))
+                }
+                Text(labels.joinToString(" · "), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -299,51 +227,69 @@ private fun DetailScreen(state: CentralState, detail: Detail, central: Central) 
     val item = detail.item
     val isTeams = item.source == Source.Teams
     val list = rememberLazyListState()
-    var initialScroll by remember(item.id) { mutableStateOf(false) }
     var confirmDiscard by remember(item.id) { mutableStateOf(false) }
-    val reply = state.reply?.takeIf { it.itemId == item.id }?.result
-    LaunchedEffect(item.id, detail.messages.isEmpty()) {
-        if (isTeams && detail.messages.isNotEmpty() && !initialScroll) {
-            list.scrollToItem(detail.messages.lastIndex + if (detail.before == null) 0 else 1)
-            initialScroll = true
-        }
+    var searchOpen by remember(item.id) { mutableStateOf(false) }
+    var query by remember(item.id) { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    val visible = remember(detail.messages, isTeams, query) {
+        if (isTeams) visibleTeamsMessages(detail.messages, query) else detail.messages
     }
+    val reply = state.reply?.takeIf { it.itemId == item.id }
+    LaunchedEffect(item.id, query) { list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 15.dp)) {
-            TextButton(central::close) { Text("Voltar") }
+            TextButton(central::close) { Text(stringResource(R.string.back)) }
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Text(item.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(item.source.title, style = MaterialTheme.typography.labelMedium,
+                Text(listOfNotNull(item.source.title, item.metadata.sender, item.metadata.folder ?: item.metadata.section)
+                    .distinct().joinToString(" · "), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (detail.loading && detail.messages.isEmpty()) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
         }
+        if (isTeams) {
+            TextButton({
+                searchOpen = !searchOpen
+                if (!searchOpen) query = ""
+            }, modifier = Modifier.align(Alignment.End).padding(end = 12.dp)) {
+                Text(stringResource(if (searchOpen) R.string.search_close else R.string.search_open))
+            }
+            if (searchOpen) {
+                SearchField(query, { query = it }, stringResource(R.string.thread_search_label),
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        .focusRequester(searchFocus))
+                LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+            }
+        }
         HorizontalDivider()
         detail.error?.let {
             Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(it, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                Text(stringResource(it), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error)
-                TextButton(central::retryHistory) { Text("Tentar novamente") }
+                TextButton(central::retryHistory) { Text(stringResource(R.string.reconnect)) }
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(visible, key = { "message:${it.id}" }) { message ->
+                MessageRow(message, isTeams)
+            }
+            if (visible.isEmpty() && !detail.loading && detail.error == null) {
+                item {
+                    Text(if (query.isNotBlank()) stringResource(R.string.thread_no_search_results)
+                        else stringResource(R.string.thread_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             if (detail.before != null) item(key = "older") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(central::loadOlder, enabled = !detail.loading &&
                         state.connection == Connection.Connected) {
-                        Text(if (detail.loading) "Carregando…" else "Carregar anteriores")
+                        Text(stringResource(if (detail.loading) R.string.thread_loading else R.string.thread_load_older))
                     }
                 }
-            }
-            items(detail.messages, key = { "message:${it.id}" }) { message ->
-                MessageRow(message, isTeams)
-            }
-            if (detail.messages.isEmpty() && !detail.loading && detail.error == null) {
-                item { Text("Nenhum conteúdo disponível.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
         }
         if (isTeams) {
@@ -351,39 +297,40 @@ private fun DetailScreen(state: CentralState, detail: Detail, central: Central) 
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val text = state.drafts[item.id].orEmpty()
                 reply?.let {
-                    val label = when (it.delivery) {
-                        Delivery.Pending -> "Enviando…"
-                        Delivery.Sent -> "Enviada"
-                        Delivery.Failed -> it.error ?: "O Teams recusou o envio."
-                        Delivery.Uncertain -> it.error ?: "Envio a confirmar."
+                    val delivery = it.result.delivery
+                    val label = it.message ?: when (delivery) {
+                        Delivery.Pending -> R.string.sending
+                        Delivery.Sent -> R.string.reply_sent
+                        Delivery.Failed -> R.string.reply_failed
+                        Delivery.Uncertain -> R.string.reply_uncertain
                     }
-                    Text(label, style = MaterialTheme.typography.bodySmall,
-                        color = if (it.delivery == Delivery.Failed) MaterialTheme.colorScheme.error
+                    Text(stringResource(label), style = MaterialTheme.typography.bodySmall,
+                        color = if (delivery == Delivery.Failed) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (it.delivery == Delivery.Uncertain && state.connection == Connection.Connected) {
-                        TextButton({ confirmDiscard = true }) { Text("Liberar novo envio") }
+                    if (delivery == Delivery.Uncertain && state.connection == Connection.Connected) {
+                        TextButton({ confirmDiscard = true }) { Text(stringResource(R.string.reply_allow_retry)) }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(text, { central.draft(item, it) },
-                        label = { Text("Mensagem") }, maxLines = 5, modifier = Modifier.weight(1f))
+                        label = { Text(stringResource(R.string.message)) }, maxLines = 5, modifier = Modifier.weight(1f))
                     val unresolved = state.reply?.result?.delivery in setOf(Delivery.Pending, Delivery.Uncertain)
                     Button({ central.sendReply(item) }, enabled = text.isNotBlank() && !state.sending &&
                         !unresolved && state.connection == Connection.Connected &&
-                        state.sources[Source.Teams] == "ready") { Text("Enviar") }
+                        state.sources[Source.Teams] == "ready") { Text(stringResource(R.string.send)) }
                 }
             }
         }
     }
     if (confirmDiscard) AlertDialog(
         onDismissRequest = { confirmDiscard = false },
-        title = { Text("O envio ainda é incerto") },
-        text = { Text("Confira se a mensagem já apareceu no chat antes de enviar novamente.") },
+        title = { Text(stringResource(R.string.reply_uncertain_title)) },
+        text = { Text(stringResource(R.string.reply_uncertain_body)) },
         confirmButton = {
-            TextButton({ confirmDiscard = false; central.dismissUncertain(item.id) }) { Text("Já conferi") }
+            TextButton({ confirmDiscard = false; central.dismissUncertain(item.id) }) { Text(stringResource(R.string.reply_checked)) }
         },
-        dismissButton = { TextButton({ confirmDiscard = false }) { Text("Aguardar") } },
+        dismissButton = { TextButton({ confirmDiscard = false }) { Text(stringResource(R.string.reply_wait)) } },
     )
 }
 
@@ -391,7 +338,7 @@ private fun DetailScreen(state: CentralState, detail: Detail, central: Central) 
 private fun MessageRow(message: Message, teams: Boolean) {
     Column(Modifier.fillMaxWidth(),
         horizontalAlignment = if (teams && message.own) Alignment.End else Alignment.Start) {
-        val author = if (message.own) "Você" else message.author
+        val author = if (message.own) stringResource(R.string.thread_you) else message.author
         val caption = listOf(author, formatTime(message.timestamp)).filter(String::isNotBlank).joinToString(" · ")
         if (caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 3.dp))
@@ -407,6 +354,25 @@ private fun MessageRow(message: Message, teams: Boolean) {
     }
 }
 
-private fun formatTime(value: Long): String =
-    if (value <= 0L) "" else DateTimeFormatter.ofPattern("dd/MM HH:mm", Locale.forLanguageTag("pt-BR"))
-        .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(value))
+@Composable
+internal fun formatTime(value: Long): String {
+    if (value <= 0L) return ""
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val use24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val zone = ZoneId.systemDefault()
+    val formatter = remember(locale, use24Hour, zone) {
+        val pattern = DateFormat.getBestDateTimePattern(locale, if (use24Hour) "MdHm" else "Mdhm")
+        DateTimeFormatter.ofPattern(pattern, locale).withZone(zone)
+    }
+    return formatter.format(Instant.ofEpochMilli(value))
+}
+
+@Composable
+private fun formatCivilTime(value: LocalDateTime): String {
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val use24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val formatter = remember(locale, use24Hour) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, if (use24Hour) "MdHm" else "Mdhm"), locale)
+    }
+    return formatter.format(value)
+}

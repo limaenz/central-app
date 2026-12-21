@@ -7,7 +7,7 @@
   };
 
   function isTeamsId(value) {
-    return typeof value === "string" && /^19:[A-Za-z0-9_:+.-]{6,240}@(thread\.v2|unq\.gbl\.spaces)$/.test(value);
+    return typeof value === "string" && (value === "48:notes" || /^19:[A-Za-z0-9_:+.-]{6,240}@(thread\.v2|unq\.gbl\.spaces)$/.test(value));
   }
 
   function isOutlookId(value) {
@@ -86,6 +86,17 @@
   function validateCommand(command) {
     if (!command || command.type !== "command" || typeof command.requestId !== "string" ||
         !/^[A-Za-z0-9-]{1,80}$/.test(command.requestId)) return "Operação inválida.";
+    if (command.binding !== undefined && (typeof command.binding !== "string" ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(command.binding))) return "Vínculo de aba inválido.";
+    if (command.action === "search") {
+      if (typeof command.source !== "string" || !Object.hasOwn(sources, command.source) || typeof command.query !== "string" ||
+          command.query.length > 300 || !text(command.query, 300)) return "Busca inválida.";
+      return null;
+    }
+    if (command.action === "refresh") {
+      return typeof command.source === "string" && Object.hasOwn(sources, command.source) && command.binding
+        ? null : "Origem ou vínculo inválido.";
+    }
     const target = parseId(command.id);
     if (!target) return "Destino inválido.";
     if (command.action === "history") {

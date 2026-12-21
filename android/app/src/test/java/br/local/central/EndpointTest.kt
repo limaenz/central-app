@@ -38,4 +38,20 @@ class EndpointTest {
             assertThrows(address, IllegalArgumentException::class.java) { Endpoint.parse(address, true) }
         }
     }
+
+    @Test fun tailscaleInviteExtractsCodeWithoutSendingFragment() {
+        val invitation = PairingInvitation.parse(" https://host.network.ts.net:8443#01234567 ")!!
+        assertEquals("01234567", invitation.code)
+        assertEquals("https://host.network.ts.net:8443", invitation.endpoint.url)
+        assertTrue(invitation.endpoint.tailscale)
+    }
+
+    @Test fun tailscaleInviteRejectsUntrustedOriginsAndMalformedCodes() {
+        for (value in listOf("https://host.network.ts.net", "https://host.network.ts.net#%301234567",
+            "http://host.network.ts.net#01234567", "https://host.network.ts.net.evil#01234567",
+            "https://evil@host.network.ts.net#01234567", "https://host.network.ts.net/path#01234567",
+            "https://host.network.ts.net?mode=1#01234567", "https://host.network.ts.net#0123456")) {
+            assertNull(value, PairingInvitation.parse(value))
+        }
+    }
 }

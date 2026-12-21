@@ -1,6 +1,6 @@
 # Extensão da Central de Trabalho
 
-Conecta abas selecionadas do Teams Web e do Outlook Web ao serviço local do Fedora. Opera sobre controles e dados renderizados pela página. O Outlook oferece leitura. O Teams oferece histórico e envio de texto com destino confirmado. O navegador e o perfil de trabalho precisam permitir a extensão.
+Conecta abas selecionadas do Teams Web e do Outlook Web ao serviço local no Linux ou Windows. Opera sobre controles e dados renderizados pela página. O Outlook oferece leitura. O Teams oferece histórico e envio de texto com destino confirmado. O navegador e o perfil de trabalho precisam permitir a extensão.
 
 ## Instalar para o piloto
 
@@ -13,6 +13,9 @@ Os comandos do serviço ficam no [guia do projeto](../README.md). Para os requis
 ## Comportamento do piloto
 
 - A extensão coleta itens visíveis com identificadores verificáveis. Um chat fora da lista renderizada pode ficar indisponível temporariamente. O histórico depende dos itens que o Teams Web renderiza ao navegar na conversa. A abertura de um e-mail pode marcá-lo como lido, conforme as preferências do Outlook.
+- Assunto, remetente, prévia e estado de leitura entram quando a linha do Outlook os expõe separadamente. Horários sem fuso ficam como data e hora exibidas na caixa. Na Caixa de Entrada em português, a visão padrão **Tudo** permite avisos para novos itens não lidos com horário posterior ao que já foi observado. Visões com filtros diferentes ou desconhecidos oferecem leitura e busca.
+- A coleta normal lê a lista renderizada em abas abertas, inclusive em segundo plano. **Atualizar** solicita uma nova leitura da origem selecionada ou das duas abas. Se o navegador congelar uma aba, a extensão pode selecioná-la temporariamente para retomar a leitura, preservando a janela em primeiro plano. A Central exibe o estado e a última sincronização de cada origem.
+- A busca sob demanda usa os controles verificados do Teams e do Outlook. No Teams, retorna prévias da seção **Mensagens**. Após a consulta a extensão volta à vista anterior quando consegue confirmá-la. As prévias ficam na resposta da busca. Nenhum resultado é aberto automaticamente.
 - A aba selecionada pode navegar para o chat ou e-mail solicitado. Use abas dedicadas para reduzir conflitos com o uso simultâneo no computador. Um envio com destino ambíguo ou compositor já preenchido é recusado. Depois de acionar **Enviar**, a extensão só confirma quando observa uma nova mensagem enviada, com horário recente e texto coincidente, dentro da conversa confirmada.
 - Controles em versões diferentes dos sites podem usar outra marcação. A compatibilidade com o navegador corporativo precisa ser validada antes de usar dados reais. O piloto desativa uma operação que não consegue identificar. As páginas fictícias validam os controles conhecidos sem autenticar no Teams ou Outlook.
 

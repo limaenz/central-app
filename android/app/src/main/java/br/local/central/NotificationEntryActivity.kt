@@ -9,7 +9,7 @@ class NotificationEntryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val central = (application as CentralApp).central
-        intent.getStringExtra("item")?.let(central::showNotificationItem)
+        intent.getStringExtra("item")?.let { central.showNotificationItem(it, intent.getStringExtra("binding")) }
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
     }

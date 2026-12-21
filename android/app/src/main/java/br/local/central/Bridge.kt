@@ -1,8 +1,10 @@
 package br.local.central
 
+import androidx.annotation.StringRes
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
+import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -10,6 +12,21 @@ import org.json.JSONObject
 
 internal fun pairingCode(value: String): String? =
     value.trim().takeIf { it.length == 8 && it.all { character -> character in '0'..'9' } }
+
+internal class PairingInvitation(val endpoint: Endpoint, val code: String) {
+    companion object {
+        fun parse(value: String): PairingInvitation? {
+            val text = value.trim()
+            if (text.length > 300) return null
+            return runCatching {
+                val uri = URI(text)
+                val code = uri.rawFragment?.let(::pairingCode) ?: return null
+                val endpoint = Endpoint.parse(text.substringBeforeLast('#'), tailscale = true)
+                PairingInvitation(endpoint, code)
+            }.getOrNull()
+        }
+    }
+}
 
 enum class Source(val wire: String, val title: String) {
     Teams("teams", "Teams"),
@@ -21,21 +38,23 @@ enum class Source(val wire: String, val title: String) {
     }
 }
 
+internal class EndpointInputError(@get:StringRes val reason: Int) : IllegalArgumentException()
+
 class Endpoint private constructor(val url: String, val tailscale: Boolean) {
     companion object {
         fun parse(value: String, tailscale: Boolean): Endpoint {
             val uri = try { URI(value.trim()) } catch (_: Exception) { null }
-            require(uri != null && uri.host != null && uri.userInfo == null &&
-                uri.query == null && uri.fragment == null && uri.path in setOf("", "/") &&
-                (uri.port == -1 || uri.port in 1..65535)
-            ) { "Informe só o endereço do serviço, com a porta quando necessário." }
+            if (uri == null || uri.host == null || uri.userInfo != null ||
+                uri.query != null || uri.fragment != null || uri.path !in setOf("", "/") ||
+                (uri.port != -1 && uri.port !in 1..65535)
+            ) throw EndpointInputError(R.string.pair_address_invalid)
             val host = uri.host.lowercase()
             val loopback = host == "localhost" || host == "127.0.0.1"
-            require(uri.scheme == "https" || uri.scheme == "http" && loopback) {
-                "Use HTTPS. HTTP local é reservado a testes no aparelho."
+            if (uri.scheme != "https" && !(uri.scheme == "http" && loopback)) {
+                throw EndpointInputError(R.string.pair_address_https)
             }
-            require(!tailscale || uri.scheme == "https" && host.endsWith(".ts.net")) {
-                "No modo Tailscale, informe o endereço HTTPS do Fedora terminado em .ts.net."
+            if (tailscale && (uri.scheme != "https" || !host.endsWith(".ts.net"))) {
+                throw EndpointInputError(R.string.pair_address_tailscale)
             }
             return Endpoint(uri.toASCIIString().trimEnd('/'), tailscale)
         }
@@ -44,11 +63,18 @@ class Endpoint private constructor(val url: String, val tailscale: Boolean) {
 
 data class InboxItem(
     val id: String, val source: Source, val title: String, val preview: String, val timestamp: Long,
+    val context: String? = null, val observedAt: Long = 0L, val metadata: ItemMetadata = ItemMetadata(),
+    val binding: String? = null,
 )
+data class SourceDetail(val state: String, val lastSnapshot: Long, val binding: String? = null, val search: Boolean? = null)
 data class InboxPage(
     val cursor: Long, val items: List<InboxItem>, val teams: Int, val outlook: Int,
     val sources: Map<Source, String>,
+    val sourceDetails: Map<Source, SourceDetail> = emptyMap(),
+    val capabilities: Set<String> = emptySet(), val itemId: String? = null, val itemBinding: String? = null,
 )
+data class FilterPage(val items: List<InboxItem>, val next: String?, val facets: InboxFacets, val total: Int)
+data class NativeSearchResult(val items: List<InboxItem>, val partial: Boolean)
 data class Message(
     val id: String, val author: String, val text: String, val timestamp: Long, val own: Boolean,
 )
@@ -65,26 +91,59 @@ data class ReplyResult(val delivery: Delivery, val error: String?)
 class BridgeError(val status: Int, val code: String, message: String) : IOException(message)
 
 class Bridge(private val endpoint: Endpoint, private val token: String? = null) {
-    suspend fun pair(code: String): String =
-        request("/v1/pair", JSONObject().put("code", code)).getString("token")
+    suspend fun pair(code: String): String {
+        val candidate = request("/v1/pair", JSONObject().put("code", code)).getString("token")
+        if (candidate.isBlank()) throw IOException("O computador enviou uma autorização inválida")
+        Bridge(endpoint, candidate).inbox(0)
+        return candidate
+    }
 
     suspend fun inbox(cursor: Long): InboxPage {
         val json = request("/v1/inbox?after=$cursor")
-        val items = json.getJSONArray("items").objects { row ->
-            InboxItem(row.getString("id"), Source.fromWire(row.getString("source")),
-                row.getString("title"), row.optString("preview"), row.optLong("timestamp"))
-        }
+        val items = json.getJSONArray("items").objects { it.asItem() }
         val sources = json.getJSONObject("sources")
         val updates = json.getJSONObject("updates")
+        val details = json.optJSONObject("sourceDetails")
         return InboxPage(
             json.getLong("cursor"), items, updates.optInt("teams"), updates.optInt("outlook"),
             Source.entries.associateWith { sources.optString(it.wire, "unavailable") },
+            Source.entries.mapNotNull { source ->
+                details?.optJSONObject(source.wire)?.let {
+                    source to SourceDetail(it.optString("state", "unavailable"), it.optLong("lastSnapshot"),
+                        it.stringOrNull("binding"), it.opt("search") as? Boolean)
+                }
+            }.toMap(), json.optJSONArray("capabilities").strings().toSet(), json.stringOrNull("itemId"),
+            json.stringOrNull("itemBinding"),
         )
     }
 
-    suspend fun history(id: String, before: String?): HistoryPage {
+    suspend fun items(filters: InboxFilters, cursor: String? = null): FilterPage {
+        val json = request("/v1/items", filters.asRequest(cursor))
+        val items = json.getJSONArray("items").objects { it.asItem() }
+        return FilterPage(items, json.stringOrNull("next"), InboxFacets.parse(json.optJSONObject("facets")),
+            json.optInt("total", items.size))
+    }
+
+    suspend fun search(source: Source, query: String, binding: String? = null): NativeSearchResult {
+        val json = request("/v1/search", JSONObject().put("source", source.wire).put("query", query).put("binding", binding))
+        val items = json.getJSONArray("items").objects { it.asItem() }.filter { it.source == source }
+        return NativeSearchResult(items, json.optBoolean("partial", true))
+    }
+
+    suspend fun refresh(source: Source?, bindings: Map<Source, String>): Map<Source, Boolean> {
+        val requested = source?.let(::listOf) ?: Source.entries
+        val scopedBindings = JSONObject().apply {
+            requested.forEach { put(it.wire, bindings[it]) }
+        }
+        val body = JSONObject().put("source", source?.wire).put("bindings", scopedBindings)
+        val statuses = request("/v1/refresh", body).getJSONObject("sources")
+        return requested.associateWith { statuses.optJSONObject(it.wire)?.opt("ok") == true }
+    }
+
+    suspend fun history(id: String, before: String?, binding: String? = null): HistoryPage {
         val json = request("/v1/history", JSONObject().put("id", id).apply {
             if (before != null) put("before", before)
+            if (binding != null) put("binding", binding)
         })
         return HistoryPage(json.getJSONArray("messages").objects { row ->
             Message(row.getString("id"), row.optString("author"), row.getString("text"),
@@ -92,9 +151,9 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
         }, json.stringOrNull("before"))
     }
 
-    suspend fun reply(id: String, text: String, requestId: String): ReplyResult =
-        request("/v1/replies", JSONObject().put("id", id).put("text", text).put("requestId", requestId))
-            .asReply()
+    suspend fun reply(id: String, text: String, requestId: String, binding: String? = null): ReplyResult =
+        request("/v1/replies", JSONObject().put("id", id).put("text", text).put("requestId", requestId)
+            .put("binding", binding)).asReply()
 
     suspend fun status(requestId: String): ReplyResult =
         request("/v1/replies/$requestId").asReply()
@@ -136,7 +195,7 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
                 val json = if (bytes == null || bytes.isEmpty()) JSONObject() else try {
                     JSONObject(bytes.toString(Charsets.UTF_8))
                 } catch (_: Exception) {
-                    if (status in 200..299) throw IOException("O Fedora enviou uma resposta inválida")
+                    if (status in 200..299) throw IOException("O computador enviou uma resposta inválida")
                     JSONObject()
                 }
                 if (status !in 200..299) throw BridgeError(status, json.optString("code"),
@@ -150,5 +209,23 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
 
 private inline fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
     (0 until length()).map { transform(getJSONObject(it)) }
-private fun JSONObject.stringOrNull(key: String): String? =
-    if (isNull(key)) null else optString(key).takeUnless(String::isBlank)
+internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else
+    (0 until length()).mapNotNull { (opt(it) as? String)?.takeUnless(String::isBlank) }
+
+internal fun JSONObject.stringOrNull(key: String): String? =
+    (opt(key) as? String)?.takeUnless(String::isBlank)
+
+private fun JSONObject.asItem(): InboxItem {
+    val metadata = optJSONObject("metadata")
+    return InboxItem(getString("id"), Source.fromWire(getString("source")), getString("title"),
+        optString("preview"), optLong("timestamp"), stringOrNull("context"), optLong("observedAt"),
+        ItemMetadata(
+            sender = metadata?.stringOrNull("sender"), folder = metadata?.stringOrNull("folder"),
+            section = metadata?.stringOrNull("section"),
+            civilTime = metadata?.stringOrNull("civilTime")?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() },
+            timeMeaning = metadata?.stringOrNull("timeMeaning"), readState = metadata?.stringOrNull("readState"),
+            flagged = metadata?.opt("flagged") as? Boolean, muted = metadata?.opt("muted") as? Boolean,
+            hasAttachment = metadata?.opt("hasAttachment") as? Boolean, importance = metadata?.stringOrNull("importance"),
+            categories = metadata?.optJSONArray("categories").strings(),
+        ), stringOrNull("binding"))
+}

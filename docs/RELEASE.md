@@ -1,10 +1,64 @@
 # Releases
 
-O projeto usa [Semantic Versioning](https://semver.org/lang/pt-BR/), tags `vX.Y.Z` e [CHANGELOG.md](../CHANGELOG.md). Android incrementa `versionCode` em cada release. A versão da extensão, o `versionName` do Android e a tag devem corresponder. Atualizações do APK assinado usam o mesmo identificador `io.github.limaenz.centralapp` e a mesma chave. Builds de desenvolvimento usam o sufixo `.debug`.
+Alinhe a tag `vX.Y.Z`, o `versionName` do Android e `version` em `extension/manifest.json`. Incremente o `versionCode` e atualize o histórico. A distribuição usa o identificador `io.github.limaenz.centralapp`. O build de desenvolvimento usa o sufixo `.debug`. [Semantic Versioning](https://semver.org/lang/pt-BR/) · [Histórico de versões](../CHANGELOG.md)
 
-1. Atualize as versões, rode os testes e confirme a CI no commit candidato. Classifique como pré-release quando o comportamento em dispositivos ou sites reais ainda estiver em validação.
-2. Com JDK 17, Android SDK 36, Build Tools 36.0.0, Node.js e `zip`, execute `scripts/package-release.sh vX.Y.Z`. Informe o SDK em `CENTRAL_ANDROID_SDK`, o arquivo PKCS#12 em `CENTRAL_SIGNING_KEYSTORE` e o caminho do arquivo com a senha em `CENTRAL_SIGNING_PASSFILE`. O script usa o alias `central-app` por padrão, com substituição opcional por `CENTRAL_SIGNING_ALIAS`.
-3. Guarde a chave e seu arquivo de senha em local protegido fora do checkout. Preserve uma cópia em armazenamento seguro do mantenedor. A chave nunca acompanha a release. O script gera o APK alinhado e assinado, os ZIPs das extensões e `SHA256SUMS` em `dist/<tag>/`.
-4. Crie uma tag anotada no commit que gerou os quatro artefatos e envie a tag ao GitHub. Crie a release a partir dessa tag, com as notas da versão e os quatro arquivos. Verifique a tag remota, os ativos e os hashes. O usuário pode verificar os downloads com `sha256sum -c SHA256SUMS`.
+## Preparar o commit
 
-O GitHub Actions executa a CI. A publicação do APK é feita no GitHub Releases. [Assinatura Android](https://developer.android.com/studio/publish/app-signing)
+Execute `scripts/package-release.sh --check vX.Y.Z` para verificar as versões e reproduzir cada ZIP duas vezes. A CI usa esse comando, testa a ponte no Linux e no Windows e compila e analisa o Android. A CI roda no commit e na tag com permissões de leitura. Registre o resultado dos testes em dispositivos reais e use pré-release enquanto o comportamento nas integrações estiver em validação.
+
+## Empacotar e assinar
+
+Use Linux, Git, JDK 17, Android SDK 36, Build Tools 36.0.0, Node.js e Python 3. Abra o checkout no commit aprovado, crie a tag anotada local e execute o script.
+
+```sh
+tag=vX.Y.Z
+commit=$(git rev-parse HEAD)
+git tag -a "$tag" -m "Central App $tag" "$commit"
+scripts/package-release.sh "$tag"
+```
+
+Defina no ambiente os seguintes caminhos absolutos antes de executar o empacotamento.
+
+| Variável | Valor |
+| --- | --- |
+| `CENTRAL_ANDROID_SDK` | Diretório do SDK Android |
+| `CENTRAL_SIGNING_KEYSTORE` | Arquivo PKCS#12 original da distribuição |
+| `CENTRAL_SIGNING_PASSFILE` | Arquivo protegido com a senha |
+| `CENTRAL_SIGNING_ALIAS` | Alias opcional, com padrão `central-app` |
+
+Guarde a chave e a senha fora do checkout, com acesso restrito e cópia protegida. O mantenedor assina localmente. O script compila a árvore arquivada do commit indicado pela tag e confere a versão e o código do APK, o alinhamento e a assinatura. Os ZIPs usam ordem, permissões e horários fixos, com reprodução verificada no mesmo ambiente de empacotamento. [Assinatura do Android](https://developer.android.com/studio/publish/app-signing) · [Referência do apksigner](https://developer.android.com/tools/apksigner)
+
+O certificado público do APK distribuído desde a v0.1.0 tem SHA-256 `8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed`. O script exige esse certificado para que instalações anteriores do APK oficial aceitem a atualização. [APK original no GitHub Releases](https://github.com/limaenz/central-app/releases/tag/v0.1.0)
+
+Os quatro arquivos ficam em `dist/<tag>/`.
+
+- `central-app-<tag>.apk`
+- `central-app-<tag>-chromium.zip`
+- `central-app-<tag>-firefox.zip`
+- `SHA256SUMS`
+
+## Verificar e publicar
+
+Envie a tag anotada ao GitHub, confira o commit apontado pelo servidor e confirme a CI desse commit. Aponte `notes_file` para um arquivo com o SHA e as notas da versão.
+
+```sh
+git push origin "refs/tags/$tag"
+test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$commit"
+gh release create "$tag" --verify-tag --draft --prerelease --title "Central App $tag" \
+  --notes-file "$notes_file" \
+  "dist/$tag/central-app-$tag.apk" "dist/$tag/central-app-$tag-chromium.zip" \
+  "dist/$tag/central-app-$tag-firefox.zip" "dist/$tag/SHA256SUMS"
+```
+
+Confirme os quatro arquivos da release e compare uma cópia dos ativos com o manifesto local.
+
+```sh
+verification=$(mktemp -d)
+gh release download "$tag" --dir "$verification"
+cmp "dist/$tag/SHA256SUMS" "$verification/SHA256SUMS"
+(cd "$verification" && sha256sum -c SHA256SUMS)
+```
+
+Publique o rascunho com `gh release edit "$tag" --draft=false` e repita a verificação dos ativos publicados.
+
+Ao instalar uma atualização no Android, confira os hashes com `sha256sum -c SHA256SUMS`. O Android também verifica a assinatura antes de aplicar a atualização. [Assinatura do Android](https://developer.android.com/studio/publish/app-signing)

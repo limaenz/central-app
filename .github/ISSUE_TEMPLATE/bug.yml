@@ -1,0 +1,42 @@
+name: Relatar um bug
+description: Descreva um problema reproduzível com dados fictícios ou anonimizados
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use exemplos fictícios. Remova nomes, mensagens, endereços privados, códigos e tokens.
+        Para vulnerabilidades ou exposição de dados, consulte a [política de segurança](https://github.com/limaenz/central-app/security/policy).
+  - type: input
+    id: environment
+    attributes:
+      label: Versão e ambiente
+      description: Informe a versão da Central e, conforme o caso, o Android, o sistema do computador, o navegador e o tipo de conexão.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Parte afetada
+      options:
+        - Android
+        - Ponte e pareamento
+        - Extensão do Teams
+        - Extensão do Outlook
+        - Instalação ou documentação
+        - Ainda não identifiquei
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      description: Inclua uma sequência curta. Se possível, reproduza com uma página fictícia.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Resultado observado e esperado
+      description: Inclua mensagens de erro sanitizadas, se ajudarem a explicar a falha.
+    validations:
+      required: true

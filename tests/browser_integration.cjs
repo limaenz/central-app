@@ -76,8 +76,50 @@ async function main() {
     await popup.goto("chrome-extension://" + id + "/popup.html");
     const teams = await browser.newPage();
     await teams.goto(fixtureUrl + "/teams.html");
+    await teams.evaluate(() => {
+      document.querySelector("[data-conversation-id] time").dateTime = new Date(Date.now() - 60_000).toISOString();
+    });
     const outlook = await browser.newPage();
     await outlook.goto(fixtureUrl + "/outlook.html");
+    await outlook.evaluate(() => {
+      const row = document.querySelector("[data-message-id]");
+      row.querySelector("time").remove();
+      row.insertAdjacentHTML("beforeend", `
+        <span data-testid="mail-sender">Ângela da Silva</span>
+        <span title="Seg, 21/12/2026 10:20">10:20</span>
+        <span role="button" aria-label="Marcar como não lido"></span>
+        <span role="img" aria-label="Anexo"></span>
+      `);
+      document.body.insertAdjacentHTML("afterbegin", `
+        <form role="search">
+          <input id="topSearchInput" aria-label="Pesquisar">
+          <button type="submit">Pesquisar</button>
+        </form>
+      `);
+      const search = document.querySelector("form[role='search']");
+      const input = search.querySelector("input");
+      search.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const results = document.createElement("section");
+        results.setAttribute("role", "region");
+        results.dataset.testid = "search-results";
+        results.dataset.searchQuery = input.value;
+        results.innerHTML = `
+          <button data-testid="close-search" aria-label="Fechar pesquisa">Fechar pesquisa</button>
+          <button data-testid="mail-list-item" data-message-id="AAMkAGResultadoIsolado01">
+            <span data-testid="mail-subject">Resultado isolado</span>
+          </button>
+        `;
+        results.querySelector("[data-testid='mail-list-item']").addEventListener("click", () => {
+          document.body.dataset.searchHitOpened = "true";
+        });
+        results.querySelector("[data-testid='close-search']").addEventListener("click", () => {
+          results.remove();
+          input.value = "";
+        });
+        document.body.append(results);
+      });
+    });
     for (const name of ["teams", "outlook"]) {
       const selected = await popup.evaluate(async (source) => {
         const tabs = await chrome.tabs.query({});
@@ -98,6 +140,8 @@ async function main() {
       });
       return { status: response.status, data: await response.json() };
     }
+    assert.equal((await call("/v1/items", { query: "ata" })).status, 401);
+    assert.equal((await call("/v1/search", { source: "outlook", query: "ata" })).status, 401);
     token = (await call("/v1/pair", { code })).data.token;
     assert(token);
     const inbox = (await expectEventually(
@@ -105,6 +149,57 @@ async function main() {
     )).data;
     const chat = inbox.items.find((item) => item.id === "teams:19%3Apiloto01%40thread.v2");
     const mail = inbox.items.find((item) => item.source === "outlook");
+    assert(chat.binding);
+    assert(mail.binding);
+    assert.notEqual(chat.binding, mail.binding);
+    assert.equal(inbox.sourceDetails.teams.binding, chat.binding);
+    assert.equal(inbox.sourceDetails.outlook.binding, mail.binding);
+    assert(inbox.sourceDetails.outlook.lastSnapshot > 0);
+    const bindings = { teams: chat.binding, outlook: mail.binding };
+    const refreshedTeams = await call("/v1/refresh", { source: "teams", bindings });
+    assert.deepEqual(refreshedTeams.data, { sources: { teams: { ok: true } } });
+    const refreshedBoth = await call("/v1/refresh", { bindings });
+    assert.deepEqual(refreshedBoth.data, { sources: { teams: { ok: true }, outlook: { ok: true } } });
+    assert.equal(mail.title, "Ata de teste");
+    assert.equal(mail.metadata.sender, "Ângela da Silva");
+    assert.equal(mail.metadata.civilTime, "2026-12-21T10:20");
+    assert.equal(mail.timestamp, 0);
+
+    const filtered = await call("/v1/items", {
+      source: "outlook", query: "angela ata", readState: "read", hasAttachment: true,
+      from: "2026-12-21", to: "2026-12-22", timeZone: "America/Sao_Paulo",
+    });
+    assert.equal(filtered.status, 200);
+    assert.deepEqual(filtered.data.items.map((item) => item.id), [mail.id]);
+    assert.equal(filtered.data.total, 1);
+
+    const searchBody = { source: "outlook", query: "isolado", binding: mail.binding };
+    assert.equal((await call("/v1/search", { ...searchBody, binding: chat.binding })).status, 409);
+    const search = await call("/v1/search", searchBody);
+    assert.equal(search.status, 200, JSON.stringify(search.data));
+    assert.deepEqual(search.data.items.map((item) => item.title), ["Resultado isolado"]);
+    assert.equal(search.data.partial, true);
+    assert.equal(await outlook.locator("[data-testid='search-results']").count(), 0);
+    assert.equal(await outlook.locator("body[data-search-hit-opened]").count(), 0);
+    assert.equal((await call("/v1/items", { query: "isolado" })).data.total, 0);
+    assert.deepEqual((await call("/v1/inbox?after=" + inbox.cursor)).data.updates, { teams: 0, outlook: 0 });
+
+    await outlook.evaluate(() => {
+      document.querySelector("[data-testid='mail-preview']").textContent = "Prévia fictícia enriquecida";
+      document.querySelector("[data-testid='mail-list']").insertAdjacentHTML("beforeend", `
+        <button role="option" data-message-id="AAMkAGHistorico01">
+          <span data-testid="mail-subject">Descoberta de histórico</span>
+        </button>
+      `);
+    });
+    const enriched = (await expectEventually(
+      () => call("/v1/inbox?after=" + inbox.cursor),
+      (result) => result.data.items?.some((item) => item.id === mail.id && item.preview === "Prévia fictícia enriquecida") &&
+        result.data.items.some((item) => item.title === "Descoberta de histórico"),
+      "Metadados enriquecidos e itens antigos observados",
+    )).data;
+    assert.deepEqual(enriched.updates, { teams: 0, outlook: 0 });
+
     await teams.evaluate(() => {
       const row = document.querySelector("[data-conversation-id]");
       row.dataset.lastMessageId = "fixture-new-notification";
@@ -116,22 +211,23 @@ async function main() {
       (result) => result.data.updates?.teams === 1,
       "Recuperação do aviso durante pausa",
     )).data;
+    assert.equal(catchUp.itemId, chat.id);
     assert.deepEqual((await call("/v1/inbox?after=" + catchUp.cursor)).data.updates, { teams: 0, outlook: 0 });
-    const first = await call("/v1/history", { id: chat.id });
+    const first = await call("/v1/history", { id: chat.id, binding: chat.binding });
     assert.equal(first.status, 200, JSON.stringify(first.data));
     assert(first.data.messages.length > 0);
     assert(first.data.before);
-    const older = await call("/v1/history", { id: chat.id, before: first.data.before });
+    const older = await call("/v1/history", { id: chat.id, binding: chat.binding, before: first.data.before });
     assert.equal(older.status, 200);
     assert(older.data.messages.length > 0);
     assert(older.data.messages.some((message) => !first.data.messages.find((previous) => previous.id === message.id)));
-    const email = await call("/v1/history", { id: mail.id });
+    const email = await call("/v1/history", { id: mail.id, binding: mail.binding });
     assert.equal(email.status, 200);
     assert.match(email.data.messages[0].text, /Texto fictício/);
     assert.equal((await call("/v1/replies", { id: mail.id, text: "teste", requestId: randomUUID() })).status, 403);
 
     const requestId = randomUUID();
-    const reply = { id: chat.id, text: "Resposta pelo APK simulado", requestId };
+    const reply = { id: chat.id, binding: chat.binding, text: "Resposta pelo APK simulado", requestId };
     assert.equal((await call("/v1/replies", reply)).status, 200);
     const delivery = await expectEventually(
       () => call("/v1/replies/" + requestId),
@@ -142,7 +238,24 @@ async function main() {
     assert.equal((await call("/v1/replies", reply)).data.state, "sent");
     assert.equal(await teams.getByText(reply.text, { exact: true }).count(), 1);
     assert.equal(await outlook.locator("[data-failed]").count(), 0);
-    console.log("OK: extensão, Native Messaging e HTTP com recuperação de avisos, histórico, Outlook somente leitura e envio Teams idempotente.");
+
+    assert.deepEqual(await popup.evaluate(async () => {
+      const tab = (await chrome.tabs.query({})).find((item) => item.url && new URL(item.url).pathname === "/teams.html");
+      return chrome.runtime.sendMessage({ central: "select", tabId: tab.id, url: tab.url });
+    }), { ok: true });
+    await expectEventually(() => call("/v1/inbox"),
+      (result) => result.data.items?.some((item) => item.id === chat.id && item.binding && item.binding !== chat.binding),
+      "Nova associação da mesma conversa");
+    assert.equal((await call("/v1/history", { id: chat.id, binding: chat.binding })).status, 409);
+    assert.equal((await call("/v1/replies", { ...reply, requestId: randomUUID() })).status, 409);
+    assert.equal(await teams.getByText(reply.text, { exact: true }).count(), 1);
+    await teams.close();
+    await expectEventually(
+      () => call("/v1/inbox"),
+      (result) => result.data.sources?.teams === "unavailable" && result.data.sources?.outlook === "ready",
+      "Fechamento de uma origem com a outra ainda conectada",
+    );
+    console.log("OK: extensão, Native Messaging e HTTP com metadados, busca isolada, avisos, histórico, Outlook somente leitura e envio Teams idempotente e vinculado à aba.");
   } finally {
     if (browser) await browser.close();
     await stop(server);

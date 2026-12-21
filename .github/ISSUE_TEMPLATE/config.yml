@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Segurança e privacidade
+    url: https://github.com/limaenz/central-app/security/policy
+    about: Encontre o canal privado para relatar vulnerabilidades ou exposição de dados.
+  - name: Instalação e pareamento
+    url: https://github.com/limaenz/central-app/blob/main/docs/INSTALACAO.md
+    about: Consulte os passos de instalação e a tabela de diagnóstico.

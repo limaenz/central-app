@@ -1,0 +1,17 @@
+name: Sugerir uma melhoria
+description: Proponha uma mudança no app, na extensão, na ponte ou na documentação
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual problema a melhoria resolve?
+      description: Descreva o fluxo atual com um exemplo fictício, se necessário.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: O que deve acontecer?
+      description: Explique a mudança que você espera perceber ao usar a Central.
+    validations:
+      required: true

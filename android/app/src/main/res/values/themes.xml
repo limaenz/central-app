@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Central.Base" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vantablack_background</item>
+        <item name="android:colorAccent">@color/vantablack_accent</item>
+        <item name="android:statusBarColor">@color/vantablack_background</item>
+        <item name="android:navigationBarColor">@color/vantablack_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.Central" parent="Theme.Central.Base" />
+
+    <style name="Theme.Central.Scanner" parent="Theme.Central.Base">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

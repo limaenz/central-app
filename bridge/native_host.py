@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Messaging process. The service owns state and listens on a private Unix socket."""
+"""Relay native messaging between the browser and the local bridge."""
 
 import os
 import socket
@@ -34,15 +34,32 @@ def from_browser(connection):
             pass
 
 
+def connect_local():
+    if os.name == "nt":
+        import msvcrt
+
+        from .windows_ipc import connect
+
+        for stream in (sys.stdin, sys.stdout):
+            msvcrt.setmode(stream.fileno(), os.O_BINARY)
+        return connect(state_path())
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        connection.connect(str(state_path() / "browser.sock"))
+    except OSError:
+        connection.close()
+        raise
+    return connection
+
+
 def main():
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-        try:
-            connection.connect(str(state_path() / "browser.sock"))
-        except OSError:
-            print("Central de Trabalho: serviço local indisponível.", file=sys.stderr)
-            return 1
-        threading.Thread(target=from_browser, args=(connection,), daemon=True).start()
-        to_browser(connection)
+    try:
+        with connect_local() as connection:
+            threading.Thread(target=from_browser, args=(connection,), daemon=True).start()
+            to_browser(connection)
+    except OSError:
+        print("Central de Trabalho: serviço local indisponível.", file=sys.stderr)
+        return 1
     return 0
 
 

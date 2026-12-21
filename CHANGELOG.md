@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 0.2.0 — Pré-lançamento
+
+- Lista por recência com datas confirmadas, remetente, assunto e prévia do Outlook, além do histórico paginado do Teams.
+- Busca local por trecho e sem distinção de acentos, filtros combinados e visões salvas. Busca sob demanda nas abas autenticadas do Teams e do Outlook, inclusive com a janela do navegador em segundo plano. O Teams retorna prévias da seção Mensagens.
+- Atualização manual da origem selecionada ou das duas abas quando **Todas** estiver selecionado.
+- Monitoramento da atualização por origem e avisos vinculados ao item com chegada confirmada. Descobertas de histórico e enriquecimento de metadados ficam fora dos avisos de chegada.
+- Pareamento por QR Code, ajustes na configuração do Tailscale, suporte experimental à ponte no Windows e interface Android em português, inglês e espanhol com tema Vantablack.
+
 ## 0.1.0 — Pré-lançamento
 
 - Central nativa para Android com filtros de origem, histórico e respostas no Teams, leitura do Outlook e notificações.

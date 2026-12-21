@@ -9,8 +9,11 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.StringRes
 import java.net.SocketTimeoutException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -23,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class Connection { Paused, Connecting, Connected, Unreachable, InvalidPairing }
 
@@ -31,18 +36,27 @@ data class Detail(
     val messages: List<Message> = emptyList(),
     val before: String? = null,
     val loading: Boolean = true,
-    val error: String? = null,
+    @get:StringRes val error: Int? = null,
 )
-data class ReplyView(val itemId: String, val result: ReplyResult)
+data class ReplyView(val itemId: String, val result: ReplyResult, @get:StringRes val message: Int? = null)
 
 data class CentralState(
     val pairing: Paired? = null,
+    val editingPairing: Boolean = false,
     val pairingBusy: Boolean = false,
-    val pairingError: String? = null,
+    @get:StringRes val pairingError: Int? = null,
     val connection: Connection = Connection.Paused,
-    val connectionMessage: String? = null,
+    @get:StringRes val connectionMessage: Int? = null,
     val items: List<InboxItem> = emptyList(),
     val sources: Map<Source, String> = emptyMap(),
+    val sourceDetails: Map<Source, SourceDetail> = emptyMap(),
+    val capabilities: Set<String> = emptySet(),
+    val bindings: Map<Source, String> = emptyMap(),
+    val bindingRevision: Int = 0,
+    val refreshRevision: Int = 0,
+    val refreshing: Boolean = false,
+    @get:StringRes val refreshMessage: Int? = null,
+    val savedInboxViews: List<SavedInboxView> = emptyList(),
     val checkedAt: Long = 0L,
     val detail: Detail? = null,
     val sending: Boolean = false,
@@ -65,8 +79,10 @@ class Central(private val app: Application) {
     private val changes = MutableStateFlow(CentralState(
         pairing = settings.pairing(),
         connection = if (settings.enabled) Connection.Connecting else Connection.Paused,
+        bindings = settings.sourceBindings,
+        savedInboxViews = settings.savedInboxViews,
         reply = settings.pending?.let {
-            ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, "Aguardando confirmação do Fedora."))
+            ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, null), R.string.reply_waiting_confirmation)
         },
     ))
     val state = changes.asStateFlow()
@@ -76,27 +92,32 @@ class Central(private val app: Application) {
         set(value) { changes.value = value }
 
     private var sync: Job? = null
+    private var refresh: Job? = null
+    private val inboxSync = Mutex()
     private var view: Job? = null
     private var send: Job? = null
-    private var notificationItem: String? = null
-    private var firstPollOfConnection = true
+    private var notificationItem: Pair<String, String?>? = null
     private var pollingFailures = 0
 
     fun pair(rawUrl: String, rawCode: String, tailscale: Boolean) {
         if (current.pairingBusy) return
+        if (settings.pending != null) {
+            current = current.copy(pairingError = R.string.pair_pending_reply)
+            return
+        }
         val endpoint = try {
             Endpoint.parse(rawUrl, tailscale)
-        } catch (error: IllegalArgumentException) {
-            current = current.copy(pairingError = error.message)
+        } catch (error: EndpointInputError) {
+            current = current.copy(pairingError = error.reason)
             return
         }
         val code = pairingCode(rawCode)
         if (code == null) {
-            current = current.copy(pairingError = "Informe os oito dígitos do código exibido no Fedora.")
+            current = current.copy(pairingError = R.string.pair_code_required)
             return
         }
         if (tailscale && !hasTailscale()) {
-            current = current.copy(pairingError = "Instale e configure o Tailscale neste Android.")
+            current = current.copy(pairingError = R.string.pair_tailscale_required)
             return
         }
         current = current.copy(pairingError = null, pairingBusy = true)
@@ -105,13 +126,38 @@ class Central(private val app: Application) {
             try {
                 val token = pairWithRetry(endpoint, code)
                 settings.savePairing(endpoint, token)
+                stopTasks()
+                notificationItem = null
+                app.getSystemService(NotificationManager::class.java).cancel(ALERT)
                 current = CentralState(pairing = Paired(endpoint, token))
                 connect(startVpn = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                current = current.copy(pairingBusy = false, pairingError = describe(error))
+                val message = if (tailscale && error is java.io.IOException && error !is BridgeError &&
+                    error !is javax.net.ssl.SSLException) {
+                    R.string.pair_tailscale_network
+                } else describe(error)
+                current = current.copy(pairingBusy = false, pairingError = message)
             }
+        }
+    }
+
+    fun resetPairingError() {
+        current = current.copy(pairingError = null)
+    }
+
+    fun editPairing(editing: Boolean) {
+        if (!current.pairingBusy) current = current.copy(editingPairing = editing, pairingError = null)
+    }
+
+    fun openTailscale() {
+        val launch = app.packageManager.getLaunchIntentForPackage(TAILSCALE)
+            ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://tailscale.com/download/android"))
+        try {
+            app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: android.content.ActivityNotFoundException) {
+            current = current.copy(pairingError = R.string.pair_tailscale_open_error)
         }
     }
 
@@ -135,11 +181,10 @@ class Central(private val app: Application) {
         if (current.connection == Connection.InvalidPairing) return
         if (pairing.endpoint.tailscale && !hasTailscale()) {
             current = current.copy(connection = Connection.Unreachable,
-                connectionMessage = "Instale e configure o Tailscale neste Android.")
+                connectionMessage = R.string.pair_tailscale_required)
             return
         }
         if (sync?.isActive == true && current.connection != Connection.Unreachable) return
-        firstPollOfConnection = true
         pollingFailures = 0
         settings.enabled = true
         current = current.copy(connection = Connection.Connecting, connectionMessage = null)
@@ -148,7 +193,7 @@ class Central(private val app: Application) {
             app.startForegroundService(Intent(app, ConnectionService::class.java))
         } catch (_: IllegalStateException) {
             current = current.copy(connection = Connection.Unreachable,
-                connectionMessage = "Abra a central e tente conectar novamente.")
+                connectionMessage = R.string.connection_open_retry)
         }
     }
 
@@ -168,11 +213,12 @@ class Central(private val app: Application) {
         notificationItem = null
         val detail = current.detail?.copy(loading = false)
         val unresolved = settings.pending?.let {
-            ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, "A confirmação será consultada ao reconectar."))
+            ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, null), R.string.reply_check_after_reconnect)
         }
-        val message = if (tailscale) "Desconexão solicitada ao Tailscale. A Central está pausada." else null
+        val message = if (tailscale) R.string.connection_vpn_paused else null
         current = current.copy(connection = Connection.Paused, connectionMessage = message,
-            detail = detail, sending = false, reply = unresolved ?: current.reply)
+            detail = detail, sending = false, reply = unresolved ?: current.reply,
+            refreshing = false, refreshMessage = null)
     }
 
     fun forget() {
@@ -188,9 +234,8 @@ class Central(private val app: Application) {
                 val pairing = current.pairing ?: break
                 val bridge = Bridge(pairing.endpoint, pairing.token)
                 try {
-                    val page = bridge.inbox(settings.cursor)
+                    syncInbox(pairing, bridge)
                     if (!settings.enabled) break
-                    acceptPage(page)
                     try { checkReply(bridge) } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* The original operation stays pending for a later check. */ }
                     pollingFailures = 0
@@ -201,7 +246,7 @@ class Central(private val app: Application) {
                     if (error is BridgeError && error.status == 401) {
                         settings.enabled = false
                         current = current.copy(connection = Connection.InvalidPairing,
-                            connectionMessage = "O pareamento expirou ou foi revogado.")
+                            connectionMessage = R.string.connection_pairing_expired)
                         app.stopService(Intent(app, ConnectionService::class.java))
                         break
                     }
@@ -217,38 +262,91 @@ class Central(private val app: Application) {
         }
     }
 
+    fun refreshSources(source: Source?) {
+        val pairing = current.pairing ?: return
+        if (current.refreshing || current.connection != Connection.Connected || "refresh" !in current.capabilities) return
+        val bindings = current.bindings
+        val bindingRevision = current.bindingRevision
+        val bridge = Bridge(pairing.endpoint, pairing.token)
+        current = current.copy(refreshing = true, refreshMessage = null)
+        refresh = scope.launch {
+            try {
+                val results = bridge.refresh(source, bindings)
+                syncInbox(pairing, bridge)
+                if (settings.enabled && current.pairing == pairing && current.bindingRevision == bindingRevision) {
+                    val message = when {
+                        results.values.all { it } -> R.string.inbox_refresh_success
+                        results.values.any { it } -> R.string.inbox_refresh_partial
+                        else -> R.string.inbox_refresh_failed
+                    }
+                    current = current.copy(refreshRevision = current.refreshRevision + 1, refreshMessage = message)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (current.pairing == pairing && current.bindingRevision == bindingRevision) {
+                    current = current.copy(refreshMessage = R.string.inbox_refresh_failed)
+                }
+            } finally {
+                if (isActive && current.pairing == pairing) current = current.copy(refreshing = false)
+            }
+        }
+    }
+
+    private suspend fun syncInbox(pairing: Paired, bridge: Bridge) = inboxSync.withLock {
+        if (!settings.enabled || current.pairing != pairing) return@withLock
+        val page = bridge.inbox(settings.cursor)
+        if (settings.enabled && current.pairing == pairing) acceptPage(page)
+    }
+
     fun onServiceStop() {
         sync?.cancel()
         sync = null
         if (settings.enabled && current.connection != Connection.InvalidPairing) {
             current = current.copy(connection = Connection.Unreachable,
-                connectionMessage = "Conexão interrompida. Toque em Conectar para retomar.")
+                connectionMessage = R.string.connection_interrupted)
         }
     }
 
     private fun acceptPage(page: InboxPage) {
         val wasConnected = current.connection == Connection.Connected
-        val previous = current.items
+        val previousBindings = settings.sourceBindings
+        val observedBindings = page.sourceDetails.mapNotNull { (source, detail) ->
+            detail.binding?.let { source to it }
+        }.toMap()
+        val mergedBindings = previousBindings + observedBindings
+        val bindingChanged = observedBindings.any { (source, value) ->
+            previousBindings[source]?.let { it != value } ?: settings.hasSynced
+        }
+        if (mergedBindings != previousBindings) settings.sourceBindings = mergedBindings
+        if (bindingChanged) {
+            view?.cancel()
+            send?.cancel()
+            notificationItem = null
+            settings.pending = null
+            settings.savedInboxViews = emptyList()
+            app.getSystemService(NotificationManager::class.java).cancel(ALERT)
+            current = current.copy(detail = null, sending = false, reply = null, drafts = emptyMap(),
+                savedInboxViews = emptyList(), bindingRevision = current.bindingRevision + 1, refreshMessage = null)
+        } else if (current.detail?.item?.source?.let { page.sources[it] == "signed_out" } == true) {
+            close()
+        }
+        val inboxItems = page.items.filter { item ->
+            item.binding == mergedBindings[item.source] && page.sources[item.source] != "signed_out"
+        }
         current = current.copy(connection = Connection.Connected, connectionMessage = null,
-            items = page.items, sources = page.sources, checkedAt = System.currentTimeMillis())
-        if (settings.hasSynced && (page.teams > 0 || page.outlook > 0)) {
-            val resumed = firstPollOfConnection || !wasConnected
-            val item = if (!resumed && page.teams.toLong() + page.outlook == 1L) {
-                val source = if (page.teams > 0) Source.Teams else Source.Outlook
-                page.items.filter { it.source == source }
-                    .firstOrNull { candidate -> previous.none { it == candidate } }
-            } else null
+            items = inboxItems, sources = page.sources, sourceDetails = page.sourceDetails,
+            capabilities = page.capabilities, bindings = mergedBindings, checkedAt = System.currentTimeMillis())
+        if (!bindingChanged && settings.hasSynced && (page.teams > 0 || page.outlook > 0)) {
+            val item = inboxItems.find { it.id == page.itemId && it.binding == page.itemBinding }
             if (item == null || current.detail?.item?.id != item.id) {
                 sendNotification(page, item)
             }
         }
-        firstPollOfConnection = false
         settings.saveProgress(page.cursor)
-        notificationItem?.let { id ->
-            page.items.firstOrNull { it.id == id }?.let {
-                notificationItem = null
-                open(it)
-            }
+        notificationItem?.let { (id, binding) ->
+            notificationItem = null
+            inboxItems.find { it.id == id && it.binding == binding }?.let(::open)
         }
         val active = current.detail
         if (active != null && !active.loading && active.item.source == Source.Teams &&
@@ -258,12 +356,14 @@ class Central(private val app: Application) {
         }
     }
 
-    fun showNotificationItem(id: String) {
-        val item = current.items.firstOrNull { it.id == id }
-        if (item != null) open(item) else notificationItem = id
+    fun showNotificationItem(id: String, binding: String?) {
+        val item = current.items.find { it.id == id && it.binding == binding }
+        if (item != null) open(item) else notificationItem = id to binding
     }
 
     fun open(item: InboxItem) {
+        val knownBinding = settings.sourceBindings[item.source]
+        if (knownBinding != null && item.binding != knownBinding) return
         view?.cancel()
         current = current.copy(detail = Detail(item))
         loadHistory(item)
@@ -272,6 +372,21 @@ class Central(private val app: Application) {
     fun close() {
         view?.cancel()
         current = current.copy(detail = null)
+    }
+
+    fun saveInboxView(name: String, filters: InboxFilters) {
+        val key = name.trim().take(50)
+        if (key.isEmpty() || current.pairing == null) return
+        val views = current.savedInboxViews.filterNot { it.name.equals(key, ignoreCase = true) }
+            .plus(SavedInboxView(key, filters)).takeLast(20)
+        settings.savedInboxViews = views
+        current = current.copy(savedInboxViews = views)
+    }
+
+    fun removeInboxView(name: String) {
+        val views = current.savedInboxViews.filterNot { it.name == name }
+        settings.savedInboxViews = views
+        current = current.copy(savedInboxViews = views)
     }
 
     fun loadOlder() {
@@ -290,15 +405,16 @@ class Central(private val app: Application) {
         val pairing = current.pairing ?: return
         if (current.connection != Connection.Connected) {
             current = current.copy(detail = details.copy(loading = false,
-                error = "Conecte ao Fedora para acessar a conversa ou o e-mail."))
+                error = R.string.connection_needed))
             return
         }
         view?.cancel()
         current = current.copy(detail = details.copy(loading = !refresh, error = null))
         view = scope.launch {
             try {
-                val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before)
-                val active = current.detail?.takeIf { it.item.id == item.id } ?: return@launch
+                val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before, item.binding)
+                val active = current.detail?.takeIf { it.item.id == item.id && it.item.binding == item.binding }
+                    ?: return@launch
                 val history = when {
                     before != null -> (page.messages + active.messages).distinctBy(Message::id)
                     refresh && active.messages.isNotEmpty() && page.messages.any { newer ->
@@ -324,8 +440,10 @@ class Central(private val app: Application) {
 
     fun sendReply(item: InboxItem) {
         val pairing = current.pairing ?: return
-        if (item.source != Source.Teams || current.connection != Connection.Connected ||
+        if (item.source != Source.Teams || current.connection != Connection.Connected || current.pairingBusy ||
             current.sending || settings.pending != null) return
+        val knownBinding = settings.sourceBindings[item.source]
+        if (knownBinding != null && item.binding != knownBinding) return
         val text = current.drafts[item.id]?.trim().orEmpty()
         if (text.isEmpty()) return
         val request = StoredReply(item.id, UUID.randomUUID().toString())
@@ -333,18 +451,18 @@ class Central(private val app: Application) {
         current = current.copy(sending = true, reply = ReplyView(item.id, ReplyResult(Delivery.Pending, null)))
         send = scope.launch {
             try {
-                val result = Bridge(pairing.endpoint, pairing.token).reply(item.id, text, request.requestId)
+                val result = Bridge(pairing.endpoint, pairing.token).reply(item.id, text, request.requestId, item.binding)
                 applyReply(request, result)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: BridgeError) {
                 if (error.status in setOf(400, 401, 403, 404, 409, 422)) {
-                    applyReply(request, ReplyResult(Delivery.Failed, describe(error)))
+                    applyReply(request, ReplyResult(Delivery.Failed, null), describe(error))
                 } else {
-                    applyReply(request, ReplyResult(Delivery.Uncertain, "Tentando confirmar o envio."))
+                    applyReply(request, ReplyResult(Delivery.Uncertain, null), R.string.reply_checking)
                 }
             } catch (_: Exception) {
-                applyReply(request, ReplyResult(Delivery.Uncertain, "Tentando confirmar o envio."))
+                applyReply(request, ReplyResult(Delivery.Uncertain, null), R.string.reply_checking)
             }
         }
     }
@@ -356,19 +474,19 @@ class Central(private val app: Application) {
             bridge.status(pending.requestId)
         } catch (error: BridgeError) {
             if (error.status != 404) throw error
-            ReplyResult(Delivery.Uncertain, "O Fedora ainda não confirmou o envio.")
+            ReplyResult(Delivery.Uncertain, null)
         }
         applyReply(pending, result)
     }
 
-    private fun applyReply(pending: StoredReply, result: ReplyResult) {
+    private fun applyReply(pending: StoredReply, result: ReplyResult, @StringRes message: Int? = null) {
         if (settings.pending != pending) return
         var drafts = current.drafts
         if (result.delivery == Delivery.Sent || result.delivery == Delivery.Failed) {
             settings.pending = null
         }
         if (result.delivery == Delivery.Sent) drafts = drafts - pending.itemId
-        current = current.copy(sending = false, drafts = drafts, reply = ReplyView(pending.itemId, result))
+        current = current.copy(sending = false, drafts = drafts, reply = ReplyView(pending.itemId, result, message))
         if (result.delivery == Delivery.Sent) {
             current.detail?.item?.takeIf { it.id == pending.itemId }?.let { loadHistory(it, refresh = true) }
         }
@@ -384,6 +502,8 @@ class Central(private val app: Application) {
     private fun stopTasks() {
         sync?.cancel()
         sync = null
+        refresh?.cancel()
+        refresh = null
         view?.cancel()
         view = null
         send?.cancel()
@@ -408,17 +528,17 @@ class Central(private val app: Application) {
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             return
         val counts = buildList {
-            if (page.teams > 0) add("${page.teams} no Teams")
-            if (page.outlook > 0) add("${page.outlook} no Outlook")
+            if (page.teams > 0) add(app.getString(R.string.notification_teams_count, page.teams))
+            if (page.outlook > 0) add(app.getString(R.string.notification_outlook_count, page.outlook))
         }.joinToString(" · ")
         val launch = Intent(app, NotificationEntryActivity::class.java).apply {
-            item?.let { putExtra("item", it.id) }
+            item?.let { putExtra("item", it.id); putExtra("binding", it.binding) }
         }
         val pendingIntent = PendingIntent.getActivity(app, ALERT, launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(app, ALERT_CHANNEL)
             .setSmallIcon(R.drawable.ic_status)
-            .setContentTitle("Nova atividade de trabalho")
+            .setContentTitle(app.getString(R.string.notification_activity))
             .setContentText(counts)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(pendingIntent)
@@ -435,33 +555,52 @@ class Central(private val app: Application) {
     }
 }
 
-private fun describe(error: Exception): String = when (error) {
-    is BridgeError -> when (error.status) {
-        401 -> "A autorização é inválida ou expirou."
-        429 -> "Muitas tentativas. Aguarde e tente novamente."
-        else -> error.message ?: "O Fedora não aceitou a operação."
+@StringRes
+private fun describe(error: Exception): Int = when (error) {
+    is BridgeError -> when (error.code) {
+        "invalid_code" -> R.string.pair_code_invalid
+        "unauthorized" -> R.string.error_authorization
+        "browser_unavailable" -> R.string.error_browser_unavailable
+        "item_unknown" -> R.string.error_item_unknown
+        "binding_changed" -> R.string.inbox_binding_changed
+        "reply_conflict" -> R.string.error_reply_conflict
+        "read_only" -> R.string.error_outlook_read_only
+        else -> when (error.status) {
+            401 -> R.string.error_authorization
+            429 -> R.string.error_rate_limit
+            else -> R.string.error_computer_rejected
+        }
     }
-    is SocketTimeoutException -> "O Fedora demorou para responder."
-    is javax.net.ssl.SSLException -> "O Android não conseguiu validar o HTTPS do Fedora."
-    else -> "Não foi possível comunicar com o Fedora."
+    is SocketTimeoutException -> R.string.error_computer_timeout
+    is javax.net.ssl.SSLException -> R.string.error_computer_https
+    else -> R.string.error_communication
 }
 
 class ConnectionService : Service() {
     private val central: Central get() = (application as CentralApp).central
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        showConnectionNotification()
+        central.onServiceStart()
+        return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        showConnectionNotification()
+    }
+
+    private fun showConnectionNotification() {
         createChannels()
         val launch = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
         startForeground(20, Notification.Builder(this, Central.CONNECTION_CHANNEL)
             .setSmallIcon(R.drawable.ic_status)
-            .setContentTitle("Central")
-            .setContentText("Conexão com o Fedora ativada")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notification_connection))
             .setContentIntent(launch)
             .setOngoing(true)
             .build())
-        central.onServiceStart()
-        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -473,8 +612,8 @@ class ConnectionService : Service() {
 
     private fun createChannels() {
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-            NotificationChannel(Central.ALERT_CHANNEL, "Mensagens e e-mails", NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(Central.CONNECTION_CHANNEL, "Conexão", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(Central.ALERT_CHANNEL, getString(R.string.notification_activity_channel), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(Central.CONNECTION_CHANNEL, getString(R.string.notification_connection_channel), NotificationManager.IMPORTANCE_LOW),
         ))
     }
 }

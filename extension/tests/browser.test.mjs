@@ -22,11 +22,11 @@ async function launch(callback) {
   }
 }
 
-async function page(browser, name) {
+async function page(browser, name, pageOrigin = origin) {
   const tab = await browser.newPage();
   await tab.route("**/*", async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin || !/^\/(teams|outlook)\.(html|js)$/.test(url.pathname)) {
+    if (url.origin !== pageOrigin || !/^\/(teams|outlook)\.(html|js)$/.test(url.pathname)) {
       await route.abort();
       return;
     }
@@ -35,7 +35,7 @@ async function page(browser, name) {
       contentType: url.pathname.endsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8"
     });
   });
-  await tab.goto(`${origin}/${name}.html`);
+  await tab.goto(`${pageOrigin}/${name}.html`);
   await tab.evaluate(() => {
     globalThis.CentralConfig = { fixtureAllowed: true };
     globalThis.snapshots = [];
@@ -116,19 +116,532 @@ test("Chromium leaves Outlook read-only and refuses a conflicting Teams destinat
   });
 });
 
-test("a dispatched Teams reply without confirmation remains uncertain", async () => {
+test("a matching Teams message outside an own-message wrapper leaves delivery uncertain", async () => {
   await launch(async (browser) => {
     const tab = await page(browser, "teams");
     await tab.evaluate(() => {
       globalThis.clicks = 0;
+      const panel = document.querySelector("main");
+      panel.classList.add("fui-ChatMyMessage");
       document.querySelector('[data-tid="send-message-button"]').addEventListener("click", event => {
         globalThis.clicks++;
         event.stopImmediatePropagation();
+        const composer = panel.querySelector('[data-tid="sendbox"]');
+        const wrapper = document.createElement("div");
+        wrapper.setAttribute("data-testid", "message-wrapper");
+        const message = document.createElement("div");
+        message.setAttribute("data-tid", "chat-pane-item");
+        message.setAttribute("data-message-id", "incoming-same-text");
+        message.setAttribute("data-timestamp", new Date().toISOString());
+        const value = document.createElement("div");
+        value.setAttribute("data-tid", "message-body");
+        value.textContent = composer.value ?? composer.textContent;
+        message.append(value);
+        wrapper.append(message);
+        composer.before(wrapper);
+        if (typeof composer.value === "string") composer.value = "";
+        else composer.textContent = "";
       }, { capture: true });
     });
     const result = await command(tab, teamId, "reply", { text: "Envio a verificar" });
     assert.equal(result.ok, true);
     assert.equal(result.result.state, "uncertain");
     assert.equal(await tab.evaluate(() => globalThis.clicks), 1);
+    assert.equal(await tab.locator('[data-message-id="incoming-same-text"]').textContent(), "Envio a verificar");
+  });
+});
+
+test("a Teams CKEditor reply uses plain text paste and still validates its destination", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      document.body.innerHTML = `
+        <div role="tree" data-tid="simple-collab-dnd-rail">
+          <div role="treeitem" data-testid="list-item" data-item-type="chat"
+               data-fui-tree-item-value="folder/48:notes"><span role="text">Notas</span></div>
+        </div>
+        <div data-tid="message-pane-layout">
+          <div class="ck-editor__editable" data-tid="ckeditor" contenteditable="true"></div>
+          <button data-tid="sendMessageCommands-send" data-track-thread-id="48:notes" disabled>Enviar</button>
+        </div>`;
+      document.execCommand = () => false;
+      const editor = document.querySelector('[data-tid="ckeditor"]');
+      const send = document.querySelector('button');
+      globalThis.clicks = 0;
+      editor.addEventListener("paste", event => {
+        event.preventDefault();
+        editor.textContent = event.clipboardData.getData("text/plain");
+        send.disabled = false;
+      });
+      send.addEventListener("click", () => {
+        globalThis.clicks++;
+        const wrapper = document.createElement("div");
+        wrapper.setAttribute("data-testid", "message-wrapper");
+        const own = document.createElement("div");
+        own.className = "fui-ChatMyMessage";
+        const time = document.createElement("time");
+        time.dateTime = new Date().toISOString();
+        const message = document.createElement("div");
+        message.setAttribute("data-tid", "chat-pane-message");
+        message.setAttribute("data-mid", "test-message-1");
+        const value = document.createElement("div");
+        value.setAttribute("data-message-content", "");
+        value.textContent = editor.textContent;
+        message.append(value);
+        own.append(time, message);
+        wrapper.append(own);
+        editor.before(wrapper);
+        editor.textContent = "";
+      });
+    });
+    const notesId = "teams:48%3Anotes";
+    const result = await command(tab, notesId, "reply", { text: "Confirmação fictícia." });
+    assert.deepEqual(result, { ok: true, result: { state: "sent" } });
+    await tab.evaluate(() => {
+      const editor = document.querySelector('[data-tid="ckeditor"]');
+      editor.addEventListener("paste", () => {
+        document.querySelector('button').dataset.trackThreadId = "19:outra01@thread.v2";
+      }, { once: true });
+    });
+    const changed = await command(tab, notesId, "reply", { text: "Não enviar." });
+    assert.equal(changed.result.state, "failed");
+    assert.equal(await tab.evaluate(() => globalThis.clicks), 1);
+  });
+});
+
+test("Teams dates the verified last message without changing the chat event", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "teams");
+    const notesId = "teams:48%3Anotes";
+    await tab.evaluate(() => {
+      history.replaceState(null, "", "?chatId=48%3Anotes");
+      document.body.innerHTML = `
+        <div role="tree" data-tid="simple-collab-dnd-rail">
+          <div role="treeitem" data-testid="list-item" data-item-type="chat"
+               data-fui-tree-item-value="folder/48:notes" aria-describedby="activity">
+            <span role="text">Notas</span><span id="activity">Primeira atividade</span>
+          </div>
+          <div role="treeitem" data-testid="list-item" data-item-type="chat"
+               data-fui-tree-item-value="folder/19:outra01@thread.v2">
+            <span role="text">Outro chat</span><span title="Seg, 21/12/2026 09:00">09:00</span>
+          </div>
+        </div>
+        <div data-tid="message-pane-layout">
+          <div data-tid="message-pane-list-viewport" style="height:100px;overflow:auto">
+            <div data-testid="message-wrapper">
+              <time datetime="2026-12-21T12:00:00"></time>
+              <div data-tid="chat-pane-message" data-mid="first" data-last-visible="true">Mensagem</div>
+            </div>
+          </div>
+          <button data-tid="sendMessageCommands-send" data-track-thread-id="19:outra01@thread.v2">Enviar</button>
+        </div>`;
+    });
+    const publish = () => tab.evaluate(async () => {
+      await globalThis.extensionMessage({ central: "start", name: "teams" });
+      return globalThis.snapshots.at(-1).items;
+    });
+    const [initial, other] = await publish();
+    assert.equal(initial.id, notesId);
+    assert.equal(initial.timestamp, 0);
+    assert.equal(other.timestamp, 0);
+
+    await tab.evaluate(() => {
+      document.querySelector("[data-track-thread-id]").dataset.trackThreadId = "48:notes";
+    });
+    assert.equal((await publish())[0].timestamp, 0);
+
+    await tab.evaluate(() => {
+      document.querySelector("time").dateTime = "2026-12-21T09:00:00-03:00";
+      const spacer = document.createElement("div");
+      spacer.id = "more-history";
+      spacer.style.height = "240px";
+      document.querySelector('[data-tid="message-pane-list-viewport"]').append(spacer);
+    });
+    assert.equal((await publish())[0].timestamp, 0);
+
+    await tab.evaluate(() => {
+      document.querySelector("#more-history").remove();
+    });
+    const [dated] = await publish();
+    assert.equal(dated.timestamp, Date.parse("2026-12-21T12:00:00Z"));
+    assert.equal(dated.eventKey, initial.eventKey);
+
+    await tab.evaluate(() => {
+      document.querySelector("#activity").textContent = "Nova atividade sem data";
+    });
+    const [undatedRevision] = await publish();
+    assert.notEqual(undatedRevision.eventKey, initial.eventKey);
+    assert.equal(undatedRevision.timestamp, 0);
+
+    await tab.evaluate(() => {
+      document.querySelector("time").dateTime = "2026-12-21T13:00:00Z";
+    });
+    assert.equal((await publish())[0].timestamp, Date.parse("2026-12-21T13:00:00Z"));
+  });
+});
+
+test("live-style Teams tree and Outlook listbox expose only confirmed conversations", async () => {
+  await launch(async (browser) => {
+    const teams = await page(browser, "teams");
+    const notesId = "teams:48%3Anotes";
+    await teams.evaluate(() => {
+      document.body.innerHTML = `
+        <div role="tree" data-tid="simple-collab-dnd-rail">
+          <div role="treeitem" data-testid="list-item" data-item-type="chat"
+               data-fui-tree-item-value="folder/48:notes" aria-describedby="notes-preview">
+            <span role="text">Meu chat fictício</span><span id="notes-preview">Prévia</span>
+          </div>
+        </div>
+        <div data-tid="message-pane-layout">
+          <div data-testid="message-wrapper">
+            <span data-tid="message-author-name">Pessoa fictícia</span>
+            <time datetime="2026-12-21T13:00:00Z"></time>
+            <div data-tid="chat-pane-message" data-mid="1797858000000">
+              <div data-message-content>Histórico disponível</div>
+            </div>
+          </div>
+          <div data-tid="ckeditor" contenteditable="true"></div>
+          <button data-tid="sendMessageCommands-send" data-track-thread-id="48:notes">Enviar</button>
+        </div>`;
+    });
+    await teams.evaluate(() => globalThis.extensionMessage({ central: "start", name: "teams" }));
+    const channels = await teams.evaluate(() => globalThis.snapshots.at(-1).items);
+    assert.deepEqual(channels.map(item => item.id), [notesId]);
+    const conversation = await command(teams, notesId, "history");
+    assert.equal(conversation.result.messages[0].text, "Histórico disponível");
+    await teams.evaluate(() => {
+      document.querySelector("[data-track-thread-id]").dataset.trackThreadId = "19:outra01@thread.v2";
+      document.querySelector("button").onclick = () => { globalThis.clicked = true; };
+    });
+    const unconfirmed = await command(teams, notesId, "reply", { text: "Não enviar" });
+    assert.equal(unconfirmed.result.state, "failed");
+    assert.equal(await teams.evaluate(() => globalThis.clicked), undefined);
+
+    const outlook = await page(browser, "outlook");
+    await outlook.evaluate(() => {
+      history.replaceState(null, "", "?itemId=AAMkAGFicticio01");
+      document.body.innerHTML = `
+        <div role="listbox">
+          <div data-testid="virtuoso-item-list">
+            <div role="option" data-focusable-row data-convid="AAMkAGFicticio01"
+                 aria-selected="true" aria-label="Mensagem fictícia">
+              <span title="Seg, 21/12/2026 09:00">09:00</span>
+            </div>
+          </div>
+        </div>
+        <div data-rp-focused-item data-itempart-id="ItemFicticio001">
+          <div role="document" aria-live="polite">Leitura exclusiva do e-mail.</div>
+        </div>`;
+    });
+    await outlook.evaluate(() => globalThis.extensionMessage({ central: "start", name: "outlook" }));
+    const inbox = await outlook.evaluate(() => globalThis.snapshots.at(-1).items);
+    assert.deepEqual(inbox.map(item => item.id), [mailId]);
+    assert.equal(inbox[0].timestamp, 0);
+    const email = await command(outlook, mailId, "history");
+    assert.equal(email.result.messages[0].text, "Leitura exclusiva do e-mail.");
+  });
+});
+
+test("Outlook captures separate list fields and announces only a confirmed newer inbox item", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "outlook");
+    await tab.evaluate(() => {
+      document.documentElement.lang = "pt-BR";
+      document.body.innerHTML = `
+        <div role="tree"><div role="treeitem" aria-selected="true">Caixa de Entrada 2</div></div>
+        <button role="tab" aria-selected="true">Destaques</button>
+        <button id="mailListFilterMenu" aria-label="Filtrar" aria-expanded="false"><span aria-hidden="true">&#xE8A7;</span></button>
+        <div data-testid="virtuoso-scroller">
+          <div role="listbox"><div data-testid="virtuoso-item-list"></div></div>
+        </div>`;
+      globalThis.syntheticRow = (id, date, readAction, first = true) => {
+        const list = document.querySelector('[data-testid="virtuoso-item-list"]');
+        const row = document.createElement("div");
+        row.setAttribute("role", "option");
+        row.dataset.focusableRow = "true";
+        row.dataset.convid = id;
+        row.setAttribute("aria-label", "Pessoa Teste, Assunto Teste, Prévia Teste");
+        row.innerHTML = `<span aria-hidden="true">PT</span><div><span title="Pessoa Teste">Pessoa Teste</span></div>
+          <div><span>Assunto Teste</span></div><span title="${date}">09:05</span><div><span>Prévia Teste</span></div>
+          <button aria-label="${readAction}"></button>`;
+        if (first) list.prepend(row);
+        else list.append(row);
+      };
+      globalThis.syntheticRow("AAMkAGFicticio01", "Seg, 21/12/2026 09:05", "Marcar como não lido");
+      globalThis.syntheticRow("AAMkAGFicticio02", "Seg, 14/12/2026 10:04", "Marcar como lido", false);
+    });
+    const publish = () => tab.evaluate(async () => {
+      await globalThis.extensionMessage({ central: "start", name: "outlook" });
+      return globalThis.snapshots.at(-1);
+    });
+    const baseline = await publish();
+    assert.equal(baseline.mode, "baseline");
+    assert.equal(baseline.items[0].title, "Assunto Teste");
+    assert.equal(baseline.items[0].preview, "Prévia Teste");
+    assert.equal(baseline.items[0].timestamp, 0);
+    assert.deepEqual(baseline.items[0].metadata, {
+      folder: "Caixa de Entrada", sender: "Pessoa Teste", civilTime: "2026-12-21T09:05", timeMeaning: "mail_received", readState: "read"
+    });
+    await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio03", "Seg, 07/12/2026 09:05", "Marcar como lido", false));
+    assert.equal((await publish()).items.some(item => item.arrival), false);
+    await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio04", "Seg, 21/12/2026 10:05", "Marcar como lido"));
+    const updated = await publish();
+    assert.equal(updated.mode, "monitor");
+    assert.deepEqual(updated.items.filter(item => item.arrival).map(item => item.id), ["outlook:AAMkAGFicticio04"]);
+    await tab.evaluate(() => {
+      document.querySelector('[role="tab"]').textContent = "Outros";
+      globalThis.syntheticRow("AAMkAGFicticio05", "Seg, 21/12/2026 11:05", "Marcar como lido");
+    });
+    assert.equal((await publish()).items.some(item => item.arrival), false);
+    await tab.evaluate(() => {
+      const filter = document.querySelector("#mailListFilterMenu");
+      filter.setAttribute("aria-expanded", "true");
+      filter.setAttribute("aria-label", "Não lidos");
+      filter.setAttribute("aria-expanded", "false");
+      document.querySelector('[data-testid="virtuoso-item-list"]').replaceChildren();
+      globalThis.syntheticRow("AAMkAGFicticio06", "Seg, 21/12/2026 08:05", "Marcar como lido");
+    });
+    assert.equal((await publish()).items.some(item => item.arrival), false);
+    await tab.evaluate(() => document.querySelector("#mailListFilterMenu").setAttribute("aria-label", "Filtrar"));
+    assert.equal((await publish()).mode, "baseline");
+    await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio07", "Seg, 21/12/2026 10:55", "Marcar como lido"));
+    assert.equal((await publish()).items.some(item => item.arrival), false);
+    await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio08", "Seg, 21/12/2026 12:05", "Marcar como lido"));
+    assert.deepEqual((await publish()).items.filter(item => item.arrival).map(item => item.id), ["outlook:AAMkAGFicticio08"]);
+  });
+});
+
+test("native search confirms the query and exits without publishing results or opening items", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "outlook");
+    await tab.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", `
+        <form role="search"><input id="topSearchInput" />
+          <button type="submit" aria-label="Pesquisar">Pesquisar</button></form>`);
+      const form = document.querySelector('form[role="search"]');
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const section = document.createElement("section");
+        section.setAttribute("role", "region");
+        section.dataset.testid = "search-results";
+        section.dataset.searchQuery = form.querySelector("input").value;
+        section.innerHTML = `<button data-testid="close-search">Fechar pesquisa</button>
+          <div role="option" data-message-id="AAMkAGFicticio02">
+            <span data-subject>Assunto encontrado</span>
+            <span data-preview>Prévia encontrada</span>
+          </div>`;
+        section.querySelector('[role="option"]').onclick = () => { globalThis.openedResult = true; };
+        section.querySelector("button").onclick = () => {
+          form.querySelector("input").value = "";
+          section.remove();
+        };
+        document.body.append(section);
+      });
+    });
+    await tab.evaluate(() => globalThis.extensionMessage({ central: "start", name: "outlook", binding: "fixture-bound" }));
+    assert.equal(await tab.evaluate(() => globalThis.snapshots.at(-1).search), true);
+    const denied = await command(tab, null, "search", { source: "outlook", query: "teste", binding: "other" });
+    assert.equal(denied.ok, false);
+    const search = await command(tab, null, "search", { source: "outlook", query: "teste", binding: "fixture-bound" });
+    assert.equal(search.ok, true);
+    assert.equal(search.result.partial, true);
+    assert.deepEqual(search.result.items.map(item => item.id), ["outlook:AAMkAGFicticio02"]);
+    assert.equal(await tab.evaluate(() => globalThis.openedResult), undefined);
+    assert.equal(await tab.locator('[data-testid="search-results"]').count(), 0);
+    assert.equal(await tab.evaluate(() => globalThis.snapshots.some(snapshot => snapshot.items.some(item => item.id === "outlook:AAMkAGFicticio02"))), false);
+  });
+});
+
+test("live Outlook search recognizes the default text input type", async () => {
+  await launch(async (browser) => {
+    // The page helper intercepts every request and fulfills this origin with local fixtures.
+    const tab = await page(browser, "outlook", "https://outlook.cloud.microsoft");
+    await tab.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", `
+        <div role="search"><div id="searchBoxId-Mail">
+          <input id="topSearchInput" role="combobox" aria-label="Pesquise emails, reuniões, arquivos e muito mais.">
+        </div><button type="button" aria-label="Pesquisar"></button></div>`);
+    });
+    const supportsSearch = () => tab.evaluate(async () => {
+      await globalThis.extensionMessage({ central: "start", name: "outlook" });
+      return globalThis.snapshots.at(-1).search;
+    });
+    assert.equal(await tab.locator("#topSearchInput").getAttribute("type"), null);
+    assert.equal(await supportsSearch(), true);
+    await tab.evaluate(() => { document.querySelector("#topSearchInput").type = "number"; });
+    assert.equal(await supportsSearch(), false);
+  });
+});
+
+test("live Outlook search waits for mounted controls and clears an unsubmitted query", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "outlook", "https://outlook.cloud.microsoft");
+    await tab.evaluate(() => {
+      document.body.insertAdjacentHTML("beforeend", `
+        <div role="search"><div id="searchBoxId-Mail">
+          <input id="topSearchInput" role="combobox" aria-label="Pesquise emails, reuniões, arquivos e muito mais.">
+        </div></div>`);
+      const root = document.querySelector('[role="search"]');
+      const initial = root.querySelector("input");
+      root.addEventListener("input", event => {
+        if (event.target.value && !root.querySelector("button")) globalThis.wroteBeforeControls = true;
+      }, { capture: true });
+      initial.addEventListener("focus", () => setTimeout(() => {
+        const replacement = initial.cloneNode();
+        initial.replaceWith(replacement);
+        root.insertAdjacentHTML("beforeend", `
+          <button type="button" aria-label="Pesquisar"></button>
+          <button type="button" aria-label="Sair da pesquisa"></button>`);
+        replacement.addEventListener("input", () => {
+          if (replacement.value) {
+            globalThis.receivedQuery = true;
+            root.querySelectorAll("button").forEach(button => button.remove());
+          }
+        });
+      }, 180), { once: true });
+    });
+    const result = await command(tab, null, "search", { source: "outlook", query: "teste" });
+    assert.equal(result.ok, false);
+    assert.equal(await tab.evaluate(() => globalThis.receivedQuery), true);
+    assert.equal(await tab.evaluate(() => globalThis.wroteBeforeControls), undefined);
+    assert.equal(await tab.locator("#topSearchInput").inputValue(), "");
+    assert.equal(await tab.evaluate(() => document.activeElement.id), "");
+  });
+});
+
+test("live Outlook search waits for rendered controls and a remount without window focus", async () => {
+  await launch(async (browser) => {
+    const tab = await page(browser, "outlook", "https://outlook.cloud.microsoft");
+    await tab.evaluate(() => {
+      Object.defineProperty(document, "hasFocus", { value: () => false });
+      const inboxRoute = "/mail/0/inbox";
+      history.replaceState(null, "", inboxRoute);
+      const originalList = document.querySelector('[data-testid="mail-list"]');
+      originalList.hidden = true;
+      document.body.insertAdjacentHTML("beforeend", `
+        <div role="search" hidden><div id="searchBoxId-Mail">
+          <input id="topSearchInput" role="combobox" aria-label="Pesquise emails, reuniões, arquivos e muito mais.">
+        </div></div>`);
+      const root = document.querySelector('[role="search"]');
+      const initialInput = root.querySelector("input");
+      setTimeout(() => {
+        originalList.hidden = false;
+        root.hidden = false;
+      }, 180);
+      initialInput.addEventListener("focus", () => setTimeout(() => {
+        const replacement = initialInput.cloneNode();
+        initialInput.replaceWith(replacement);
+        replacement.addEventListener("focusin", mountSearchControls);
+      }, 60), { once: true });
+      function mountSearchControls(event) {
+        if (event.isTrusted || !event.composed) return;
+        const input = event.currentTarget;
+        globalThis.backgroundFocusEvents = (globalThis.backgroundFocusEvents ?? 0) + 1;
+        setTimeout(() => {
+          root.insertAdjacentHTML("beforeend", `
+            <button type="button" aria-label="Pesquisar"></button>
+            <button type="button" aria-label="Sair da pesquisa"></button>`);
+          const [submit, exit] = root.querySelectorAll("button");
+          const results = document.createElement("section");
+          results.id = "MailList";
+          results.innerHTML = `<div role="listbox"><div data-testid="virtuoso-item-list">
+            <div role="option" data-focusable-row data-convid="AAMkAGFicticio02" aria-selected="false">
+              <span data-testid="mail-subject">Localizado</span>
+            </div>
+          </div></div>`;
+          results.querySelector('[role="option"]').onclick = () => { globalThis.openedResult = true; };
+          submit.onclick = () => {
+            history.replaceState(null, "", "/mail/0/id/AAMkAGBuscaIsolada");
+            originalList.replaceWith(results);
+          };
+          exit.onclick = () => {
+            results.replaceWith(originalList);
+            history.replaceState(null, "", inboxRoute);
+            input.value = "";
+            input.blur();
+            submit.remove();
+            exit.remove();
+          };
+        }, 180);
+      }
+    });
+    const result = await command(tab, null, "search", { source: "outlook", query: "teste" });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.result.items.map(item => item.id), ["outlook:AAMkAGFicticio02"]);
+    assert.equal(await tab.evaluate(() => document.hasFocus()), false);
+    assert.equal(await tab.evaluate(() => globalThis.backgroundFocusEvents), 1);
+    assert.equal(await tab.evaluate(() => globalThis.openedResult), undefined);
+    assert.equal(new URL(tab.url()).pathname, "/mail/0/inbox");
+    assert.equal(await tab.locator("#topSearchInput").inputValue(), "");
+    assert.equal(await tab.evaluate(() => globalThis.snapshots.some(snapshot =>
+      snapshot.items.some(item => item.id === "outlook:AAMkAGFicticio02"))), false);
+    await tab.evaluate(() => {
+      const other = document.createElement("input");
+      other.id = "other-editor";
+      other.value = "Rascunho";
+      document.body.append(other);
+      other.focus();
+    });
+    const denied = await command(tab, null, "search", { source: "outlook", query: "outro teste" });
+    assert.equal(denied.ok, false);
+    assert.equal(await tab.evaluate(() => document.activeElement.id), "other-editor");
+    assert.equal(await tab.locator("#other-editor").inputValue(), "Rascunho");
+  });
+});
+
+test("live Teams search returns only message previews and restores the same chat", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams", "https://teams.cloud.microsoft");
+    await tab.evaluate(() => {
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+      document.body.insertAdjacentHTML("beforeend", `
+        <div role="navigation"><button role="button" aria-label="Chat" aria-pressed="true"
+          data-tid="3b64df9d-7e97-4d9c-ac5c-2e0a5d8e6f40">Chat</button></div>
+        <form role="search"><div id="ms-searchux-command-executer">
+          <input type="search" role="combobox" data-tid="AUTOSUGGEST_INPUT" id="ms-searchux-input">
+        </div></form>
+        <div id="teams-fixture-results"></div>`);
+      const chat = document.querySelector('button[aria-label="Chat"]');
+      const box = document.querySelector('#ms-searchux-input');
+      const results = document.querySelector('#teams-fixture-results');
+      const display = (node, id) => node.setAttribute("data-testid", "search-" + id + "-tab");
+      box.form.onsubmit = event => {
+        event.preventDefault();
+        if (box.value !== "livro") return;
+        chat.setAttribute("aria-pressed", "false");
+        results.innerHTML = `
+          <div data-tid="search-header"><button role="tab" data-tid="messages-tab"
+            aria-selected="false">Mensagens</button></div>
+          <div data-tid="search-content" data-testid="search-all-tab"></div>`;
+        results.querySelector('[role="tab"]').onclick = ({ currentTarget }) => {
+          currentTarget.setAttribute("aria-selected", "true");
+          box.value += " is:Mensagens ";
+          const all = results.querySelector('[data-tid="search-content"]');
+          const messages = document.createElement("div");
+          messages.setAttribute("data-tid", "search-content");
+          display(messages, "messages");
+          messages.innerHTML = `
+            <div data-tid="search-card"><div data-tid="search-layout"><div role="row">
+              <div role="rowheader"><span data-tid="message-app-card-header">Pessoa fictícia</span></div>
+              <div role="gridcell"><span data-tid="search-message-card"></span>Prévia do livro</div>
+            </div></div></div>`;
+          messages.querySelector('[role="row"]').onclick = () => { globalThis.openedResult = true; };
+          all.replaceWith(messages);
+        };
+      };
+      chat.onclick = () => {
+        results.replaceChildren();
+        box.value = "";
+        chat.setAttribute("aria-pressed", "true");
+      };
+    });
+    const result = await command(tab, undefined, "search", { source: "teams", query: "livro" });
+    assert.deepEqual(result, { ok: true, result: { partial: true, items: [
+      { id: "teams:search:1", source: "teams", title: "Pessoa fictícia", preview: "Prévia do livro", timestamp: 0 }
+    ] } });
+    assert.equal(await tab.locator('[data-tid="search-header"]').count(), 0);
+    assert.equal(await tab.evaluate(() => globalThis.openedResult), undefined);
+    assert.equal(await tab.evaluate(() => globalThis.snapshots.some(snapshot =>
+      snapshot.items.some(item => item.id === "teams:search:1"))), false);
   });
 });

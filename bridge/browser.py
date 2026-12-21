@@ -1,16 +1,46 @@
 import itertools
 import socketserver
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 from .protocol import (
-    SOURCE_STATES, InvalidMessage, field, history_result, item_source, read_frame, snapshot_items, write_frame,
+    SOURCE_STATES, InvalidMessage, field, history_result, item_source, native_search_result, read_frame,
+    snapshot_context, snapshot_items, write_frame,
 )
+from .state import now_ms
+
+
+STALE_AFTER_SECONDS = 100
+REFRESH_TIMEOUT_SECONDS = 12
 
 
 class BrowserError(RuntimeError):
     def __init__(self, message, *, delivered=False):
         super().__init__(message)
         self.delivered = delivered
+
+
+@dataclass(frozen=True)
+class BrowserSource:
+    peer: object
+    state: str
+    last_snapshot: int | None = None
+    binding: str | None = None
+    context: str | None = None
+    mode: str | None = None
+    search: bool = False
+    reported: float = 0
+
+    @property
+    def status(self):
+        if self.state == "ready" and self.mode is not None and time.monotonic() - self.reported > STALE_AFTER_SECONDS:
+            return "stale"
+        return self.state
+
+    def can_search(self, status):
+        return bool(self.peer and self.search and status in ("ready", "frozen"))
 
 
 class Pending:
@@ -69,6 +99,7 @@ class BrowserRouter:
         self.lock = threading.Lock()
         self.sources = {}
         self.activity = {source: threading.Lock() for source in ("teams", "outlook")}
+        self.retired_peers = {source: set() for source in self.activity}
         self.ids = itertools.count(1)
 
     def receive(self, peer, message):
@@ -81,56 +112,173 @@ class BrowserRouter:
             if not isinstance(source, str) or source not in self.activity or status not in SOURCE_STATES:
                 raise InvalidMessage("Invalid browser source")
             items = snapshot_items(source, message.get("items", []))
+            mode, context, binding, search = snapshot_context(message)
             with self.lock:
-                self.sources[source] = (peer, status)
-                if status == "ready":
-                    self.state.record_snapshot(source, items)
+                previous = self.sources.get(source)
+                if peer in self.retired_peers[source]:
+                    return
+                if previous and previous.peer and previous.peer is not peer and previous.status == "ready":
+                    return
+                last_snapshot = previous.last_snapshot if previous else None
+                previous_binding = previous.binding if previous else None
+                if previous is None and (mode is not None or binding is not None):
+                    previous_binding, last_snapshot = self.state.source_identity(source)
+                if mode is None and binding is None:
+                    if previous and previous.binding:
+                        return
+                    if status == "ready":
+                        accepted = self.state.record_snapshot(source, items)
+                        if accepted is False:
+                            return
+                        last_snapshot = accepted or now_ms()
+                elif status == "ready":
+                    continuous = bool(
+                        previous and previous.peer is peer and previous.status == "ready"
+                        and previous.mode in ("baseline", "monitor") and previous.binding == binding
+                        and context and previous.context == context
+                    )
+                    last_snapshot = self.state.record_snapshot(
+                        source, items, mode=mode, context=context, binding=binding, arrival_allowed=continuous,
+                    )
+                    if last_snapshot is False:
+                        return
+                else:
+                    if not self.state.report_source(source, status, binding):
+                        return
+                    if status == "signed_out" or binding != previous_binding:
+                        last_snapshot = None
+                if previous and previous.peer and previous.peer is not peer:
+                    self.retired_peers[source].add(previous.peer)
+                search_allowed = status == "ready" and search is True
+                if status == "frozen" and binding and last_snapshot and search is not False:
+                    if previous and previous.peer is peer:
+                        search_allowed = (
+                            previous.binding == binding and previous.state in ("ready", "frozen") and previous.search
+                        )
+                    elif search is True and (previous is None or previous.peer is None):
+                        stored_binding, stored_snapshot = self.state.source_identity(source)
+                        search_allowed = stored_binding == binding and bool(stored_snapshot)
+                self.sources[source] = BrowserSource(
+                    peer, status, last_snapshot, binding, context, mode, search_allowed, time.monotonic(),
+                )
         elif kind != "hello":
             raise InvalidMessage("Unknown browser message")
 
     def disconnect(self, peer):
         peer.close()
         with self.lock:
+            for retired in self.retired_peers.values():
+                retired.discard(peer)
             for source in list(self.sources):
-                if self.sources[source][0] is peer:
-                    del self.sources[source]
+                endpoint = self.sources[source]
+                if endpoint.peer is peer:
+                    self.sources[source] = BrowserSource(None, "unavailable", endpoint.last_snapshot, endpoint.binding)
 
     def statuses(self):
         with self.lock:
-            return {source: self.sources.get(source, (None, "unavailable"))[1] for source in self.activity}
+            return {source: self.sources.get(source, BrowserSource(None, "unavailable")).status
+                    for source in self.activity}
+
+    def inbox(self, after):
+        with self.lock:
+            result = self.state.inbox(after)
+            details = self._details()
+        result["sources"] = {source: view["state"] for source, view in details.items()}
+        result["sourceDetails"] = details
+        result["capabilities"] = ["items", "search", "refresh"]
+        return result
+
+    def _details(self):
+        results = {}
+        for source in self.activity:
+            endpoint = self.sources.get(source)
+            if endpoint is None:
+                binding, observed = self.state.source_identity(source)
+                endpoint = BrowserSource(None, "unavailable", observed, binding)
+            status = endpoint.status
+            results[source] = {
+                "state": status,
+                "lastSnapshot": endpoint.last_snapshot,
+                "search": endpoint.can_search(status),
+            }
+            if endpoint.binding:
+                results[source]["binding"] = endpoint.binding
+        return results
 
     def can_use(self, source):
         return self.statuses()[source] == "ready"
 
-    def command(self, action, item_id, **extra):
-        source = item_source(item_id)
+    def command(self, source, action, *, binding=None, **extra):
         activity = self.activity[source]
         if not activity.acquire(blocking=False):
             raise BrowserError("O navegador já está atendendo a outra ação nesta origem.")
         try:
             with self.lock:
-                peer, status = self.sources.get(source, (None, "unavailable"))
+                endpoint = self.sources.get(source, BrowserSource(None, "unavailable"))
+                status = endpoint.status
                 request_id = f"bridge-{next(self.ids)}"
             if status == "signed_out":
-                raise BrowserError("Entre novamente na conta pelo navegador do Fedora.")
-            if not peer or status != "ready":
+                raise BrowserError("Entre novamente na conta pelo navegador do computador.")
+            if action == "search":
+                if not endpoint.can_search(status):
+                    raise BrowserError("A busca nesta origem está indisponível.")
+            elif action == "refresh":
+                if not endpoint.peer or not binding or status not in ("ready", "frozen", "stale", "unavailable"):
+                    raise BrowserError("A aba vinculada está indisponível para atualização.")
+            elif not endpoint.peer or status != "ready":
                 raise BrowserError("A extensão ou a aba selecionada está indisponível.")
-            return peer.call(
-                {"type": "command", "requestId": request_id, "action": action, "id": item_id, **extra}, 25,
-            )
+            if endpoint.binding != binding:
+                raise BrowserError("A aba vinculada mudou. Atualize este item na Central.")
+            request = {"type": "command", "requestId": request_id, "action": action, **extra}
+            if action in ("search", "refresh"):
+                request["source"] = source
+            if endpoint.binding:
+                request["binding"] = endpoint.binding
+            timeout = REFRESH_TIMEOUT_SECONDS if action == "refresh" else 25
+            response = endpoint.peer.call(request, timeout)
+            with self.lock:
+                latest = self.sources.get(source)
+                if not latest or latest.peer is not endpoint.peer or latest.binding != endpoint.binding:
+                    raise BrowserError("A vinculação mudou durante a operação.", delivered=True)
+                if action == "refresh" and (
+                    latest.status != "ready" or latest.reported <= endpoint.reported
+                ):
+                    raise BrowserError("A aba não confirmou novos dados.", delivered=True)
+            return response
         finally:
             activity.release()
 
-    def history(self, item_id, before):
+    def history(self, item_id, before, binding=None):
         extras = {"before": before} if before is not None else {}
-        response = self.command("history", item_id, **extras)
+        response = self.command(item_source(item_id), "history", binding=binding, id=item_id, **extras)
         if response.get("ok") is True:
             return history_result(response.get("result"))
         raise BrowserError("O navegador não conseguiu abrir este item.")
 
-    def send_reply(self, request_id, item_id, text):
+    def search(self, source, query, binding=None):
+        response = self.command(source, "search", binding=binding, query=query)
+        if response.get("ok") is True:
+            return native_search_result(source, response.get("result"))
+        raise BrowserError("O navegador não conseguiu pesquisar nesta origem.")
+
+    def refresh(self, bindings):
+        def refresh_source(source, binding):
+            try:
+                result = self.command(source, "refresh", binding=binding)
+                return {"ok": result.get("ok") is True}
+            except BrowserError:
+                return {"ok": False}
+
+        if len(bindings) == 1:
+            source, binding = next(iter(bindings.items()))
+            return {source: refresh_source(source, binding)}
+        with ThreadPoolExecutor(max_workers=len(bindings)) as pool:
+            requests = {source: pool.submit(refresh_source, source, binding) for source, binding in bindings.items()}
+            return {source: request.result() for source, request in requests.items()}
+
+    def send_reply(self, request_id, item_id, text, binding=None):
         try:
-            response = self.command("reply", item_id, text=text)
+            response = self.command(item_source(item_id), "reply", binding=binding, id=item_id, text=text)
             result = response.get("result")
             if response.get("ok") is True and isinstance(result, dict):
                 state = result.get("state")
@@ -162,9 +310,10 @@ class BrowserHandler(socketserver.StreamRequestHandler):
             router.disconnect(peer)
 
 
-class BrowserServer(socketserver.ThreadingUnixStreamServer):
-    daemon_threads = True
+if hasattr(socketserver, "ThreadingUnixStreamServer"):
+    class BrowserServer(socketserver.ThreadingUnixStreamServer):
+        daemon_threads = True
 
-    def __init__(self, path, router):
-        self.router = router
-        super().__init__(str(path), BrowserHandler)
+        def __init__(self, path, router):
+            self.router = router
+            super().__init__(str(path), BrowserHandler)

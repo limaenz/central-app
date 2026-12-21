@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -12,10 +13,16 @@
         android:name=".CentralApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/backup_rules"
-        android:label="Central"
+        android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:icon="@drawable/ic_central"
         android:networkSecurityConfig="@xml/network_security"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.Central">
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="fullSensor"
+            android:theme="@style/Theme.Central.Scanner"
+            tools:replace="android:screenOrientation,android:theme" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

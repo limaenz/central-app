@@ -9,6 +9,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class Paired(val endpoint: Endpoint, val token: String)
@@ -23,6 +24,41 @@ class Settings(context: Context) {
 
     val cursor: Long get() = preferences.getLong("cursor", 0L)
     val hasSynced: Boolean get() = preferences.getBoolean("hasSynced", false)
+
+    var sourceBindings: Map<Source, String>
+        get() = preferences.getString("sourceBindings", null)?.let { raw ->
+            runCatching {
+                val json = JSONObject(raw)
+                Source.entries.mapNotNull { source -> json.stringOrNull(source.wire)?.let { source to it } }.toMap()
+            }.getOrNull()
+        }.orEmpty()
+        set(values) {
+            val json = JSONObject()
+            values.forEach { (source, binding) -> json.put(source.wire, binding) }
+            preferences.edit().putString("sourceBindings", json.toString()).apply()
+        }
+
+    var savedInboxViews: List<SavedInboxView>
+        get() = readSecret("savedInboxViews")?.let { raw ->
+            runCatching {
+                val values = JSONArray(raw)
+                (0 until values.length()).map { index ->
+                    val view = values.getJSONObject(index)
+                    SavedInboxView(view.getString("name"), InboxFilters.parse(view.getJSONObject("filters")))
+                }
+            }.getOrNull()
+        }.orEmpty()
+        set(views) {
+            val edit = preferences.edit()
+            if (views.isEmpty()) {
+                edit.remove("savedInboxViews")
+            } else {
+                val values = JSONArray()
+                views.forEach { view -> values.put(JSONObject().put("name", view.name).put("filters", view.filters.asJson())) }
+                edit.putString("savedInboxViews", seal(values.toString()))
+            }
+            edit.apply()
+        }
 
     fun saveProgress(cursor: Long) {
         preferences.edit().putLong("cursor", cursor).putBoolean("hasSynced", true).apply()

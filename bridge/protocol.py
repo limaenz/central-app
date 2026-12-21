@@ -1,9 +1,15 @@
 import json
+import re
 import struct
+from datetime import datetime
 
 MAX_FRAME = 1024 * 1024
 SOURCES = ("teams", "outlook")
-SOURCE_STATES = ("ready", "unavailable", "signed_out")
+SOURCE_STATES = ("ready", "unavailable", "signed_out", "frozen", "discarded")
+SNAPSHOT_MODES = ("baseline", "monitor", "backfill")
+READ_STATES = ("read", "unread", "unknown")
+TIME_MEANINGS = ("mail_received", "message_sent", "last_activity", "unknown")
+ITEM_FLAGS = ("flagged", "muted", "hasAttachment")
 
 
 class InvalidMessage(ValueError):
@@ -50,11 +56,14 @@ def write_frame(stream, value):
     stream.flush()
 
 
-def item_source(item_id):
+def item_source(item_id, *, search_result=False):
     item_id = field(item_id, "id", 1500)
     source, _, key = item_id.partition(":")
     if source not in SOURCES or not key or any(c.isspace() or ord(c) < 32 for c in key):
         raise InvalidMessage("Identificador inválido.")
+    if source == "teams" and key.startswith("search:"):
+        if not search_result or not re.fullmatch(r"search:[0-9]{1,3}", key):
+            raise InvalidMessage("Identificador de resultado inválido.")
     return source
 
 
@@ -76,7 +85,61 @@ def timestamp(value):
     return value
 
 
-def snapshot_items(source, items):
+def enum(value, name, values):
+    if value not in values:
+        raise InvalidMessage(f"Campo inválido: {name}.")
+    return value
+
+
+def optional_bool(value, name):
+    if value is not None and type(value) is not bool:
+        raise InvalidMessage(f"Campo inválido: {name}.")
+    return value
+
+
+def metadata_result(value):
+    if not isinstance(value, dict):
+        raise InvalidMessage("Metadados inválidos.")
+    clean = {}
+    for name in ("sender", "folder", "section", "importance"):
+        if value.get(name) is not None:
+            clean[name] = field(value[name], name, 500)
+    for name in ITEM_FLAGS:
+        if value.get(name) is not None:
+            clean[name] = optional_bool(value[name], name)
+    for name, values in (("readState", READ_STATES), ("timeMeaning", TIME_MEANINGS)):
+        if value.get(name) is not None:
+            clean[name] = enum(value[name], name, values)
+    if value.get("civilTime") is not None:
+        civil = field(value["civilTime"], "civilTime", 16)
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", civil):
+            raise InvalidMessage("Horário local inválido.")
+        try:
+            datetime.fromisoformat(civil)
+        except ValueError as exc:
+            raise InvalidMessage("Horário local inválido.") from exc
+        clean["civilTime"] = civil
+    if value.get("categories") is not None:
+        categories = value["categories"]
+        if not isinstance(categories, list) or len(categories) > 40:
+            raise InvalidMessage("Lista de categorias inválida.")
+        clean["categories"] = list(dict.fromkeys(field(tag, "category", 200) for tag in categories))
+    return clean
+
+
+def snapshot_context(message):
+    mode = message.get("mode")
+    if mode is not None:
+        enum(mode, "mode", SNAPSHOT_MODES)
+    return (
+        mode,
+        field(message.get("context"), "context", 500, optional=True),
+        field(message.get("binding"), "binding", 200, optional=True),
+        optional_bool(message.get("search"), "search"),
+    )
+
+
+def snapshot_items(source, items, *, search_result=False):
     if not isinstance(items, list) or len(items) > 250:
         raise InvalidMessage("Lista de itens inválida.")
     seen = set()
@@ -85,20 +148,38 @@ def snapshot_items(source, items):
         if not isinstance(item, dict):
             raise InvalidMessage("Item inválido.")
         item_id = item.get("id")
-        if item_source(item_id) != source or item.get("source", source) != source:
+        if item_source(item_id, search_result=search_result) != source or item.get("source", source) != source:
             raise InvalidMessage("Origem do item inválida.")
         if item_id in seen:
             raise InvalidMessage("Item repetido.")
         seen.add(item_id)
-        clean.append({
+        entry = {
             "id": item_id,
             "source": source,
             "title": field(item.get("title"), "title", 500),
             "preview": field(item.get("preview"), "preview", 2000),
             "timestamp": timestamp(item.get("timestamp")),
             "eventKey": field(item.get("eventKey"), "eventKey", 2000, optional=True),
-        })
+        }
+        if item.get("metadata") is not None:
+            entry["metadata"] = metadata_result(item["metadata"])
+        if optional_bool(item.get("arrival"), "arrival") is True:
+            entry["arrival"] = True
+        clean.append(entry)
     return clean
+
+
+def native_search_result(source, value):
+    if not isinstance(value, dict) or type(value.get("partial")) is not bool:
+        raise InvalidMessage("Resultado de busca inválido.")
+    items = snapshot_items(source, value.get("items"), search_result=True)
+    return {
+        "items": [
+            {key: item[key] for key in ("id", "source", "title", "preview", "timestamp", "metadata") if key in item}
+            for item in items
+        ],
+        "partial": value["partial"],
+    }
 
 
 def history_result(value):

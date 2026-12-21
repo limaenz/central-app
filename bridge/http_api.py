@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from .browser import BrowserError
-from .protocol import InvalidMessage, field, item_source
+from .protocol import SOURCES, InvalidMessage, enum, field, item_source
 
 MAX_HTTP_BODY = 40 * 1024
 
@@ -83,17 +83,37 @@ class ApiHandler(BaseHTTPRequestHandler):
             after = parse_qs(url.query).get("after", ["0"])[0]
             if len(after) > 18 or not after.isascii() or not after.isdecimal():
                 raise InvalidMessage("Cursor inválido.")
-            result = state.inbox(int(after))
-            result["sources"] = router.statuses()
-            return 200, result
+            return 200, router.inbox(int(after))
+        if method == "POST" and path == "/v1/items":
+            return 200, state.query_items(self.body())
+        if method == "POST" and path == "/v1/refresh":
+            data = self.body()
+            source = data.get("source")
+            sources = (enum(source, "source", SOURCES),) if source is not None else SOURCES
+            bindings = data.get("bindings", {})
+            if not isinstance(bindings, dict) or set(bindings).difference(SOURCES):
+                raise InvalidMessage("Vínculos inválidos.")
+            requested = {
+                origin: field(bindings.get(origin), "binding", 200, optional=True)
+                for origin in sources
+            }
+            return 200, {"sources": router.refresh(requested)}
+        if method == "POST" and path == "/v1/search":
+            data = self.body()
+            source = enum(data.get("source"), "source", SOURCES)
+            binding = self.binding(data, source)
+            query = field(data.get("query"), "query", 300).strip()
+            if not query or len(query.encode("utf-16-le")) > 600 or any(ord(char) < 32 for char in query):
+                raise InvalidMessage("Digite um termo de busca.")
+            return 200, router.search(source, query, binding)
         if method == "POST" and path == "/v1/history":
             data = self.body()
             item_id = data.get("id")
-            item_source(item_id)
+            binding = self.binding(data, item_source(item_id))
             before = field(data.get("before"), "before", 3000, optional=True)
             if not state.has_item(item_id):
                 raise ApiError(404, "item_unknown", "Este item não está na central.")
-            return 200, router.history(item_id, before)
+            return 200, router.history(item_id, before, binding)
         if method == "POST" and path == "/v1/replies":
             return self.reply(self.body())
         if method == "GET" and path.startswith("/v1/replies/"):
@@ -103,23 +123,33 @@ class ApiHandler(BaseHTTPRequestHandler):
             raise ApiError(404, "reply_unknown", "Envio não encontrado.")
         raise ApiError(404, "not_found", "Recurso não encontrado.")
 
+    def binding(self, data, source):
+        supplied = field(data.get("binding"), "binding", 200, optional=True)
+        expected, _ = self.server.state.source_identity(source)
+        if supplied != expected:
+            raise ApiError(409, "binding_changed", "A aba vinculada mudou. Atualize este item na Central.")
+        return supplied
+
     def reply(self, data):
         state = self.server.state
         router = self.server.router
         item_id = data.get("id")
         if item_source(item_id) != "teams":
             raise ApiError(403, "read_only", "O Outlook está em modo de leitura.")
+        binding = self.binding(data, "teams")
         request_id = reply_id(data.get("requestId"))
         text = field(data.get("text"), "text", 4000)
         if not text.strip():
             raise InvalidMessage("Digite uma mensagem.")
         if state.reply(request_id) is None and not state.has_item(item_id):
             raise ApiError(404, "item_unknown", "Este chat não está na central.")
-        status, value = state.claim_reply(request_id, item_id, text)
+        status, value = state.claim_reply(request_id, item_id, text, binding)
+        if status == "binding_changed":
+            raise ApiError(409, status, "A aba vinculada mudou. Atualize este item na Central.")
         if status == "conflict":
             raise ApiError(409, "reply_conflict", "Já existe outra operação com este identificador.")
         if status == "claimed":
-            threading.Thread(target=router.send_reply, args=(request_id, item_id, text), daemon=True).start()
+            threading.Thread(target=router.send_reply, args=(request_id, item_id, text, binding), daemon=True).start()
         return 200, value
 
     def handle_api(self, method):

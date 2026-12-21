@@ -1,14 +1,16 @@
 # Como contribuir
 
-Comece com uma [issue](https://github.com/limaenz/central-app/issues) que descreva o problema ou a mudança de comportamento. Para falhas, informe o componente, a versão do Android ou do navegador, os passos para reproduzir e os resultados observado e esperado. Use uma página fictícia ou um relato sem identificação.
+O [repositório de issues](https://github.com/limaenz/central-app/issues) recebe relatos de bugs e melhorias em português ou inglês. Antes de abrir uma issue, confira se já existe um relato. Inclua a versão dos componentes envolvidos, o ambiente, os passos e o resultado esperado. Para propor uma mudança, descreva quem se beneficia dela e qual comportamento seria observável.
 
-Vulnerabilidades e falhas de privacidade devem seguir a [política de segurança](SECURITY.md).
+Use exemplos fictícios ou reproduções sem identificação. Relatos de vulnerabilidade ou exposição de dados seguem a [política de segurança](SECURITY.md). As interações no projeto seguem o [código de conduta](CODE_OF_CONDUCT.md).
 
-## Ambiente local
+## Prepare o ambiente
 
-- Linux e Python 3.11 ou superior para a ponte. A ponte usa apenas a biblioteca padrão.
-- Node.js 24 e Chromium do Playwright para testar a extensão.
-- JDK 17, SDK Android com a plataforma 36 e ferramentas de compilação para o APK.
+| Componente | Requisitos |
+| --- | --- |
+| Ponte | Python 3.11 ou superior. A ponte usa a biblioteca padrão. |
+| Extensão | Node.js 24 e Chromium instalado pelo Playwright para os testes. |
+| APK | JDK 17, SDK Android com plataforma 36 e ferramentas de compilação. |
 
 Na raiz do repositório:
 
@@ -19,10 +21,22 @@ PLAYWRIGHT_MODULE="$PWD/extension/node_modules/playwright" node tests/browser_in
 (cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug)
 ```
 
-Em um Linux sem as bibliotecas do navegador, use `npx playwright install --with-deps chromium` na pasta `extension/`. O teste integrado cria um perfil descartável do Chromium e usa páginas fictícias no loopback.
+Num Linux sem dependências do Chromium, execute `npx playwright install --with-deps chromium` na pasta `extension/`. O teste integrado sobe uma ponte temporária, inicia um perfil descartável do Chromium e usa páginas fictícias no loopback. No Windows, execute `py -3 -m unittest discover -s tests -v` para a ponte e use `gradlew.bat` a partir de `android/` para o APK.
 
-## Pull requests
+O APK de desenvolvimento fica em `android/app/build/outputs/apk/debug/app-debug.apk`. A extensão é empacotada em um diretório novo fora de `extension/`.
 
-Mantenha a mudança focada e descreva como ela foi verificada. Para mudanças nos adaptadores web, inclua uma página fictícia ou amplie uma fixture existente. Preserve a verificação do destino no Teams, a leitura exclusiva no Outlook e a recuperação de envios sem duplicá-los. Descreva separadamente a verificação com páginas fictícias e qualquer teste que tenha sido realizado com autorização em um navegador real.
+```sh
+node extension/build-package.mjs chromium /tmp/central-chromium
+node extension/build-package.mjs firefox /tmp/central-firefox
+```
 
-Contribuições são aceitas sob a [Apache License 2.0](LICENSE).
+Consulte o [guia de instalação](docs/INSTALACAO.md) para registrar o host e parear um aparelho. Confira a [arquitetura](docs/ARQUITETURA.md) para saber onde alterar cada componente.
+
+## Abra um pull request
+
+1. Abra uma branch a partir da base atual e inclua apenas as alterações do objetivo.
+2. Descreva o comportamento novo e como foi verificado. Informe testes automatizados e testes manuais realizados, com a cobertura de cada um.
+3. Para mudanças de adaptador, amplie uma página fictícia sempre que ela puder reproduzir o caso. Preserve a leitura exclusiva do Outlook, a verificação do destino no Teams, o vínculo da aba e a proteção contra reenvio.
+4. Revise a descrição, o diff e qualquer anexo. Use valores fictícios em logs, trechos de DOM, URLs, estados do navegador e imagens.
+
+O [guia de releases](docs/RELEASE.md) descreve versão, assinatura e publicação. As contribuições são aceitas sob a [Apache License 2.0](LICENSE).

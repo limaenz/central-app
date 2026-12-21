@@ -1,0 +1,99 @@
+package br.local.central
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import org.json.JSONObject
+
+data class ItemMetadata(
+    val sender: String? = null,
+    val folder: String? = null,
+    val section: String? = null,
+    val civilTime: LocalDateTime? = null,
+    val timeMeaning: String? = null,
+    val readState: String? = null,
+    val flagged: Boolean? = null,
+    val muted: Boolean? = null,
+    val hasAttachment: Boolean? = null,
+    val importance: String? = null,
+    val categories: List<String> = emptyList(),
+)
+
+data class InboxFilters(
+    val query: String = "",
+    val source: Source? = null,
+    val context: String? = null,
+    val sender: String? = null,
+    val readState: String? = null,
+    val flagged: Boolean? = null,
+    val muted: Boolean? = null,
+    val hasAttachment: Boolean? = null,
+    val importance: String? = null,
+    val category: String? = null,
+    val from: LocalDate? = null,
+    val to: LocalDate? = null,
+    val observed: Boolean = false,
+) {
+    val advanced: Boolean get() = copy(query = "", source = null) != InboxFilters()
+
+    internal fun asRequest(cursor: String?, zone: ZoneId = ZoneId.systemDefault()) = asJson().apply {
+        put("limit", 40)
+        put("cursor", cursor)
+        put("timeZone", zone.id)
+        put("fromInstant", from?.atStartOfDay(zone)?.toInstant()?.toEpochMilli())
+        put("toInstant", to?.atStartOfDay(zone)?.toInstant()?.toEpochMilli())
+    }
+
+    internal fun asJson() = JSONObject().apply {
+        put("query", query.trim().takeIf(String::isNotEmpty))
+        put("source", source?.wire)
+        put("context", context)
+        put("sender", sender)
+        put("readState", readState)
+        put("flagged", flagged)
+        put("muted", muted)
+        put("hasAttachment", hasAttachment)
+        put("importance", importance)
+        put("category", category)
+        put("from", from?.toString())
+        put("to", to?.toString())
+        put("sort", "observed".takeIf { observed })
+    }
+
+    companion object {
+        internal fun parse(json: JSONObject) = InboxFilters(
+            query = json.optString("query"), source = Source.entries.find { it.wire == json.optString("source") },
+            context = json.stringOrNull("context"), sender = json.stringOrNull("sender"),
+            readState = json.stringOrNull("readState"), flagged = json.opt("flagged") as? Boolean,
+            muted = json.opt("muted") as? Boolean, hasAttachment = json.opt("hasAttachment") as? Boolean,
+            importance = json.stringOrNull("importance"), category = json.stringOrNull("category"),
+            from = json.stringOrNull("from")?.let(LocalDate::parse), to = json.stringOrNull("to")?.let(LocalDate::parse),
+            observed = json.optString("sort") == "observed",
+        )
+    }
+}
+
+data class InboxFacets(
+    val folders: List<String> = emptyList(), val sections: List<String> = emptyList(),
+    val senders: List<String> = emptyList(), val categories: List<String> = emptyList(),
+    val importances: List<String> = emptyList(),
+) {
+    companion object {
+        internal fun parse(json: JSONObject?) = InboxFacets(
+            folders = json?.optJSONArray("folders").strings(), sections = json?.optJSONArray("sections").strings(),
+            senders = json?.optJSONArray("senders").strings(), categories = json?.optJSONArray("categories").strings(),
+            importances = json?.optJSONArray("importances").strings(),
+        )
+
+        internal fun collect(items: List<InboxItem>): InboxFacets {
+            val metadata = items.map(InboxItem::metadata)
+            return InboxFacets(metadata.mapNotNull(ItemMetadata::folder).distinct().sorted(),
+                metadata.mapNotNull(ItemMetadata::section).distinct().sorted(),
+                metadata.mapNotNull(ItemMetadata::sender).distinct().sorted(),
+                metadata.flatMap(ItemMetadata::categories).distinct().sorted(),
+                metadata.mapNotNull(ItemMetadata::importance).distinct().sorted())
+        }
+    }
+}
+
+data class SavedInboxView(val name: String, val filters: InboxFilters)
