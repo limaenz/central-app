@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    name: Ponte Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+      - name: Testes da ponte local
+        run: python3 -m unittest discover -s tests -v
+
+  extension:
+    name: Extensão e integração em Chromium
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.11'
+      - name: Dependências de teste
+        working-directory: extension
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Testes da extensão
+        working-directory: extension
+        run: npm test
+      - name: Integração com Native Messaging
+        env:
+          PLAYWRIGHT_MODULE: ${{ github.workspace }}/extension/node_modules/playwright
+        run: node tests/browser_integration.cjs
+      - name: Gerar pacotes da extensão
+        run: |
+          node extension/build-package.mjs chromium "$RUNNER_TEMP/central-chromium"
+          node extension/build-package.mjs firefox "$RUNNER_TEMP/central-firefox"
+
+  android:
+    name: APK, testes e lint do Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Plataforma e ferramentas do Android
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Compilar, testar e analisar
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug

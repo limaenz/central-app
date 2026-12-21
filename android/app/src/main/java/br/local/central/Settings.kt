@@ -1,0 +1,99 @@
+package br.local.central
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
+
+data class Paired(val endpoint: Endpoint, val token: String)
+data class StoredReply(val itemId: String, val requestId: String)
+
+class Settings(context: Context) {
+    private val preferences = context.getSharedPreferences("central", Context.MODE_PRIVATE)
+
+    var enabled: Boolean
+        get() = preferences.getBoolean("enabled", false)
+        set(value) { check(preferences.edit().putBoolean("enabled", value).commit()) }
+
+    val cursor: Long get() = preferences.getLong("cursor", 0L)
+    val hasSynced: Boolean get() = preferences.getBoolean("hasSynced", false)
+
+    fun saveProgress(cursor: Long) {
+        preferences.edit().putLong("cursor", cursor).putBoolean("hasSynced", true).apply()
+    }
+
+    var pending: StoredReply?
+        get() = readSecret("pending")?.let {
+            runCatching {
+                val json = JSONObject(it)
+                StoredReply(json.getString("item"), json.getString("request"))
+            }.getOrNull()
+        }
+        set(value) {
+            check(preferences.edit().apply {
+                if (value == null) remove("pending") else putString("pending", seal(JSONObject()
+                    .put("item", value.itemId)
+                    .put("request", value.requestId)
+                    .toString()))
+            }.commit())
+        }
+
+    fun pairing(): Paired? {
+        val endpoint = preferences.getString("endpoint", null) ?: return null
+        val token = readSecret("token") ?: return null
+        return runCatching {
+            Paired(Endpoint.parse(endpoint, preferences.getBoolean("tailscale", false)), token)
+        }.getOrNull()
+    }
+
+    fun savePairing(endpoint: Endpoint, token: String) {
+        check(preferences.edit().clear()
+            .putString("endpoint", endpoint.url)
+            .putBoolean("tailscale", endpoint.tailscale)
+            .putString("token", seal(token))
+            .commit())
+    }
+
+    fun erasePairing() { check(preferences.edit().clear().commit()) }
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        return (store.getKey(KEY, null) as? SecretKey) ?: KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"
+        ).run {
+            init(KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build())
+            generateKey()
+        }
+    }
+
+    private fun seal(raw: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        return encode(cipher.iv) + "." + encode(cipher.doFinal(raw.toByteArray(Charsets.UTF_8)))
+    }
+
+    private fun readSecret(name: String): String? = preferences.getString(name, null)?.let { stored ->
+        runCatching {
+            val (iv, encrypted) = stored.split(".", limit = 2)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(),
+                GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+            cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
+
+    companion object {
+        private const val KEY = "central-local"
+    }
+}

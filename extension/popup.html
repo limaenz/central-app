@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Central de Trabalho</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <h1>Central de Trabalho</h1>
+      <p id="connection" role="status">Verificando conexão…</p>
+      <ul>
+        <li><span>Teams</span><span id="teams">—</span></li>
+        <li><span>Outlook</span><span id="outlook">—</span></li>
+      </ul>
+      <button id="select" type="button" disabled>Usar esta aba</button>
+      <button id="enabled" type="button" disabled>Pausar extensão</button>
+      <p id="notice" role="alert" hidden></p>
+      <details>
+        <summary>Identificação para instalação</summary>
+        <code id="id"></code>
+      </details>
+    </main>
+    <script src="config.js"></script>
+    <script src="contract.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

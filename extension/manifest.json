@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Central de Trabalho",
+  "version": "0.1.0",
+  "description": "Conecta uma aba do Teams ou Outlook à central local.",
+  "minimum_chrome_version": "120",
+  "permissions": ["activeTab", "alarms", "nativeMessaging", "scripting", "storage"],
+  "optional_host_permissions": [
+    "https://teams.microsoft.com/*",
+    "https://teams.cloud.microsoft/*",
+    "https://outlook.office.com/*",
+    "https://outlook.office365.com/*",
+    "https://outlook.cloud.microsoft/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Central de Trabalho" }
+}

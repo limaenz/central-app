@@ -1,0 +1,16 @@
+package br.local.central
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+
+/** Entry point reserved for this app's immutable notification PendingIntent. */
+class NotificationEntryActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val central = (application as CentralApp).central
+        intent.getStringExtra("item")?.let(central::showNotificationItem)
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
+    }
+}
