@@ -4,6 +4,15 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
 
+val licensedAssets = layout.buildDirectory.dir("generated/central-legal")
+val copyProjectLicense by tasks.registering(Sync::class) {
+    from(rootProject.file("../LICENSE"), rootProject.file("../NOTICE")) {
+        into("legal")
+    }
+    into(licensedAssets)
+}
+tasks.named("preBuild") { dependsOn(copyProjectLicense) }
+
 android {
     namespace = "br.local.central"
     compileSdk = 36
@@ -22,6 +31,8 @@ android {
             versionNameSuffix = "-dev"
         }
     }
+
+    sourceSets.getByName("main").assets.srcDir(licensedAssets)
 
     buildFeatures { compose = true }
     compileOptions {

@@ -40,4 +40,7 @@ await writeFile(path.join(destination, "config.js"),
 for (const file of ["background.js", "content.js", "contract.js", "popup.html", "popup.css", "popup.js"]) {
   await copyFile(path.join(here, file), path.join(destination, file));
 }
+for (const legalFile of ["LICENSE", "NOTICE"]) {
+  await copyFile(path.join(here, "..", legalFile), path.join(destination, legalFile));
+}
 console.log(destination);
