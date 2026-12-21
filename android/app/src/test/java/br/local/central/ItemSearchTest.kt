@@ -46,7 +46,7 @@ class ItemSearchTest {
     }
 
     @Test
-    fun `history orders dates descending and preserves the newest among tied dates`() {
+    fun `history orders oldest first and keeps native ordering among tied dates`() {
         val messages = listOf(
             Message("oldest", "Ana", "Reunião inaugural", 100L, false),
             Message("unknown-first", "Bruno", "Prévia", 0L, false),
@@ -54,7 +54,7 @@ class ItemSearchTest {
             Message("newer-second", "Bruno", "Recado", 200L, false),
             Message("unknown-second", "Bruno", "Final", 0L, false),
         )
-        assertEquals(listOf("newer-second", "newer-first", "oldest", "unknown-second", "unknown-first"),
+        assertEquals(listOf("unknown-first", "unknown-second", "oldest", "newer-first", "newer-second"),
             visibleTeamsMessages(messages, "").map(Message::id))
     }
 
@@ -65,7 +65,7 @@ class ItemSearchTest {
             Message("second", "Júlia", "Reunião remarcada", 300L, false),
         )
         assertEquals(listOf("first"), visibleTeamsMessages(messages, "JOSE reuniao").map(Message::id))
-        assertEquals(listOf("second", "first"), visibleTeamsMessages(messages, "reuniao").map(Message::id))
+        assertEquals(listOf("first", "second"), visibleTeamsMessages(messages, "reuniao").map(Message::id))
         assertEquals(emptyList<Message>(), visibleTeamsMessages(messages, "viagem"))
     }
 }

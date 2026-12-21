@@ -2,11 +2,13 @@
 
 Central de Trabalho is a native Android inbox for the Teams Web and Outlook Web tabs you already use on a computer. Read the available Teams history and reply from Android. Browse and read Outlook mail. Your Microsoft 365 session stays in the desktop browser.
 
-[Português](README.md) · [APK and extension downloads](https://github.com/limaenz/central-app/releases) · [Full setup guide in Portuguese](docs/INSTALACAO.md)
+[Português](README.md) · [APK and extension downloads](https://github.com/limaenz/central-app/releases/latest) · [Full setup guide in Portuguese](docs/INSTALACAO.md)
+
+Conversation and email lists are newest first. Teams chat history is oldest first and opens at the latest message.
 
 ## Set up a connection
 
-1. Download the signed APK and extension ZIP from [GitHub Releases](https://github.com/limaenz/central-app/releases). Use the bridge source from the same tag. Install the APK directly on Android 8 or later.
+1. Download the signed APK and extension ZIP from [GitHub Releases](https://github.com/limaenz/central-app/releases/latest). Use the bridge source from the same tag. Install the APK directly on Android 8 or later.
 2. On a Linux or Windows computer with Python 3.11 or later, load the unpacked extension and register its Native Messaging host. Start the bridge in the same user profile as the browser.
 3. Sign in to Teams Web and Outlook Web on the computer and bind the tabs from the extension menu.
 4. Pair the Android app over Tailscale or HTTPS on a private LAN. The [setup guide](docs/INSTALACAO.md) covers both routes, artifact checks and common errors.

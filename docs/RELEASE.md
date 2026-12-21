@@ -44,11 +44,13 @@ Envie a tag anotada ao GitHub, confira o commit apontado pelo servidor e confirm
 ```sh
 git push origin "refs/tags/$tag"
 test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$commit"
-gh release create "$tag" --verify-tag --draft --prerelease --title "Central App $tag" \
+gh release create "$tag" --verify-tag --draft --title "Central App $tag" \
   --notes-file "$notes_file" \
   "dist/$tag/central-app-$tag.apk" "dist/$tag/central-app-$tag-chromium.zip" \
   "dist/$tag/central-app-$tag-firefox.zip" "dist/$tag/SHA256SUMS"
 ```
+
+Inclua `--prerelease` na criação apenas para uma versão de pré-lançamento. Ao publicar uma versão estável, marque-a como a versão mais recente.
 
 Confirme os quatro arquivos da release e compare uma cópia dos ativos com o manifesto local.
 

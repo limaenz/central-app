@@ -54,7 +54,7 @@ internal fun visibleInbox(items: List<InboxItem>, filters: InboxFilters, zone: Z
 
 internal fun visibleTeamsMessages(messages: List<Message>, query: String): List<Message> {
     val terms = searchTerms(query)
-    // Pages arrive oldest first. Reverse first to keep their order for equal or unavailable dates.
-    return messages.asReversed().filter { terms.matchFields(it.author, it.text) }
-        .sortedByDescending { it.timestamp.coerceAtLeast(0L) }
+    // Pages arrive oldest first. Stable sorting keeps the native order for ties.
+    return messages.filter { terms.matchFields(it.author, it.text) }
+        .sortedBy { it.timestamp.coerceAtLeast(0L) }
 }

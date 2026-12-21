@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 0.2.1
+
+- O histórico do Teams abre na última mensagem. As mensagens aparecem da mais antiga à mais recente, com a opção de carregar mensagens anteriores no topo.
+- As listas de conversas e e-mails continuam da atividade mais recente à mais antiga.
+
 ## 0.2.0 — Pré-lançamento
 
 - Lista por recência com datas confirmadas, remetente, assunto e prévia do Outlook, além do histórico paginado do Teams.

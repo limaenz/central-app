@@ -2,7 +2,7 @@
 
 Central de Trabalho reúne no Android as conversas e os e-mails que você já acompanha no Teams Web e no Outlook Web do computador. Você recebe avisos, lê o histórico disponível e responde no Teams. No Outlook, você consulta a caixa e abre e-mails para leitura. A sessão do Microsoft 365 continua no navegador do computador.
 
-[English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
+[English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
 ## O que funciona
 
@@ -14,11 +14,11 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 | **Busca na origem** | Consulta sob demanda no Teams e no Outlook, inclusive com a janela do navegador em segundo plano. No Teams, exibe prévias de Mensagens |
 | **Conexão** | Pareamento com a ponte, HTTPS na rede privada e pausa persistente de sincronização pelo app |
 
-A Central usa os controles e os dados renderizados pelas páginas, sem Microsoft Graph. Datas confirmadas são ordenadas da mais recente à mais antiga. Horários do Outlook que chegam sem fuso aparecem como informados pela caixa. A lista indica também quando a última sincronização de uma origem ficou desatualizada. A interface segue o idioma do aparelho e está disponível em português, inglês e espanhol.
+A Central usa os controles e os dados renderizados pelas páginas, sem Microsoft Graph. As listas de conversas e e-mails mostram primeiro as atividades mais recentes. O histórico do Teams vai da mensagem mais antiga à mais recente e abre no fim da conversa. Horários do Outlook que chegam sem fuso aparecem como informados pela caixa. A lista indica também quando a última sincronização de uma origem ficou desatualizada. A interface segue o idioma do aparelho e está disponível em português, inglês e espanhol.
 
 ## Comece por aqui
 
-1. Baixe no [GitHub Releases](https://github.com/limaenz/central-app/releases) o APK assinado e o ZIP da extensão. Use o código da ponte da mesma tag. O guia explica como conferir os downloads.
+1. Baixe no [GitHub Releases](https://github.com/limaenz/central-app/releases/latest) o APK assinado e o ZIP da extensão. Use o código da ponte da mesma tag. O guia explica como conferir os downloads.
 2. No computador com Python 3.11 ou superior, descompacte e carregue a extensão, registre o Native Messaging no navegador e execute a ponte no seu perfil de usuário.
 3. Abra as abas autenticadas do Teams e do Outlook. No menu da extensão, selecione **Usar esta aba** em cada origem.
 4. Pareie pelo convite da rede privada Tailscale ou por HTTPS na rede local. No Android, confirme **Conectado ao computador** e confira o estado das duas origens.

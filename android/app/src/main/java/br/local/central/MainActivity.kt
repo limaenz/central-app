@@ -232,10 +232,11 @@ private fun DetailScreen(state: CentralState, detail: Detail, central: Central) 
     var query by remember(item.id) { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
     val visible = remember(detail.messages, isTeams, query) {
-        if (isTeams) visibleTeamsMessages(detail.messages, query) else detail.messages
+        // The reversed list anchors index zero at the bottom while older pages append above it.
+        if (isTeams) visibleTeamsMessages(detail.messages, query).asReversed() else detail.messages
     }
     val reply = state.reply?.takeIf { it.itemId == item.id }
-    LaunchedEffect(item.id, query) { list.scrollToItem(0) }
+    LaunchedEffect(item.id, item.binding, query) { list.scrollToItem(0) }
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 15.dp)) {
             TextButton(central::close) { Text(stringResource(R.string.back)) }
@@ -273,7 +274,8 @@ private fun DetailScreen(state: CentralState, detail: Detail, central: Central) 
             }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
-            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            reverseLayout = isTeams, contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, if (isTeams) Alignment.Bottom else Alignment.Top)) {
             items(visible, key = { "message:${it.id}" }) { message ->
                 MessageRow(message, isTeams)
             }
