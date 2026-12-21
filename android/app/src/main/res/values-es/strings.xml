@@ -40,6 +40,12 @@
     <string name="thread_no_search_results">No hay coincidencias en los mensajes cargados.</string>
     <string name="thread_load_older">Cargar mensajes anteriores</string>
     <string name="thread_loading">Cargando…</string>
+    <string name="chat_sync_paused">El historial aún no se ha sincronizado.</string>
+    <string name="chat_last_sync">Se muestran los últimos mensajes sincronizados.</string>
+    <string name="chat_updating">Actualizando mensajes…</string>
+    <string name="chat_storage_failed">No se pudo guardar el chat sin conexión.</string>
+    <string name="chat_preview">Vista previa de la bandeja</string>
+    <string name="chat_draft_only">Puedes escribir un borrador. El envío está en pausa.</string>
     <string name="thread_empty">No hay contenido disponible.</string>
     <string name="thread_you">Tú</string>
     <string name="message">Mensaje</string>

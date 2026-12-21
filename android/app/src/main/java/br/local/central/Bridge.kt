@@ -98,8 +98,17 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
         return candidate
     }
 
+    private var lastInbox: Pair<String, InboxPage>? = null
+
     suspend fun inbox(cursor: Long): InboxPage {
-        val json = request("/v1/inbox?after=$cursor")
+        val prior = lastInbox?.takeIf { it.second.cursor == cursor }
+        var tag: String? = null
+        val json = try {
+            request("/v1/inbox?after=$cursor", validator = prior?.first) { tag = it }
+        } catch (error: BridgeError) {
+            if (error.status == 304 && prior != null) return prior.second
+            throw error
+        }
         val items = json.getJSONArray("items").objects { it.asItem() }
         val sources = json.getJSONObject("sources")
         val updates = json.getJSONObject("updates")
@@ -114,7 +123,10 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
                 }
             }.toMap(), json.optJSONArray("capabilities").strings().toSet(), json.stringOrNull("itemId"),
             json.stringOrNull("itemBinding"),
-        )
+        ).also { page ->
+            // Never replay an event-bearing response as a new notification.
+            lastInbox = tag?.takeIf { page.teams == 0 && page.outlook == 0 }?.let { it to page }
+        }
     }
 
     suspend fun items(filters: InboxFilters, cursor: String? = null): FilterPage {
@@ -162,7 +174,9 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
         Delivery.fromWire(getString("state")), stringOrNull("error"),
     )
 
-    private suspend fun request(path: String, body: JSONObject? = null): JSONObject =
+    private suspend fun request(
+        path: String, body: JSONObject? = null, validator: String? = null, onTag: (String) -> Unit = {},
+    ): JSONObject =
         withContext(Dispatchers.IO) {
             val connection = URI(endpoint.url + path).toURL().openConnection() as HttpURLConnection
             try {
@@ -170,6 +184,7 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 15_000
                 connection.setRequestProperty("Accept", "application/json")
+                validator?.let { connection.setRequestProperty("If-None-Match", it) }
                 token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
                 if (body != null) {
                     val data = body.toString().toByteArray(Charsets.UTF_8)
@@ -180,6 +195,8 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
                     connection.outputStream.use { it.write(data) }
                 }
                 val status = connection.responseCode
+                if (status == 304) throw BridgeError(304, "unchanged", "HTTP 304")
+                connection.getHeaderField("ETag")?.let(onTag)
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val bytes = stream?.use {
                     val output = java.io.ByteArrayOutputStream()
@@ -215,7 +232,7 @@ internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() 
 internal fun JSONObject.stringOrNull(key: String): String? =
     (opt(key) as? String)?.takeUnless(String::isBlank)
 
-private fun JSONObject.asItem(): InboxItem {
+internal fun JSONObject.asItem(): InboxItem {
     val metadata = optJSONObject("metadata")
     return InboxItem(getString("id"), Source.fromWire(getString("source")), getString("title"),
         optString("preview"), optLong("timestamp"), stringOrNull("context"), optLong("observedAt"),

@@ -96,10 +96,31 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
             ThreadHeader(item, central::close) { searching = true }
         }
         HorizontalDivider()
-        detail.error?.let {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(it), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                TextButton(central::retryHistory) { Text(stringResource(R.string.reconnect)) }
+        val paused = teams && (!connected || state.sources[Source.Teams] != "ready" ||
+            detail.error == R.string.chat_sync_paused)
+        val notice = when {
+            detail.error != null && detail.error != R.string.chat_sync_paused -> detail.error
+            paused && messages.isNotEmpty() -> R.string.chat_last_sync
+            paused -> R.string.chat_sync_paused
+            detail.cached -> if (detail.loading) R.string.chat_updating else R.string.chat_last_sync
+            else -> null
+        }
+        if (notice != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 40.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(notice), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (detail.loading || state.refreshing || state.connection == Connection.Connecting) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    TextButton(central::retryHistory) {
+                        Text(when {
+                            !connected -> stringResource(R.string.connect)
+                            teams && !paused && detail.cached -> stringResource(R.string.inbox_refresh_source, item.source.title)
+                            else -> stringResource(R.string.reconnect)
+                        })
+                    }
+                }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -121,14 +142,25 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
                         MailBody(message)
                     }
                 }
-                if (detail.before != null) item(key = "older") {
+                if (detail.before != null && !paused && !(detail.cached && detail.loading)) item(key = "older") {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(central::loadOlder, enabled = !detail.loading && connected) {
                             Text(stringResource(if (detail.loading) R.string.thread_loading else R.string.thread_load_older))
                         }
                     }
                 }
-                if (messages.isEmpty() && detail.error == null) item(key = "empty") {
+                if (teams && messages.isEmpty() && item.preview.isNotBlank() && (paused || detail.loading)) {
+                    item(key = "preview") {
+                        Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(stringResource(R.string.chat_preview), style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                SelectionContainer { Text(item.preview, style = MaterialTheme.typography.bodyLarge) }
+                                if (detail.loading && !paused) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                } else if (messages.isEmpty() && notice == null) item(key = "empty") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         if (detail.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                         else Text(stringResource(R.string.thread_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)

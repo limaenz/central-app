@@ -9,6 +9,7 @@
   const fixtureAllowed = CentralConfig.fixtureAllowed;
   const snapshotLimit = 80;
   const teamsHistoryTimes = new Map();
+  const chatOffsets = new Map();
   const outlookFrontiers = new Map();
   const definition = {
     teams: {
@@ -189,7 +190,7 @@
     }
     return {
       title: text(content(element.querySelector(current.spec.title)), 180),
-      preview: text(content(element.querySelector(current.spec.preview)) || (current.fixture ? linkedPreview(element) : ""), 500),
+      preview: text(content(element.querySelector(current.spec.preview)) || linkedPreview(element), 500),
       metadata
     };
   }
@@ -219,7 +220,9 @@
 
   function linkedPreview(element) {
     const refs = (element.getAttribute("aria-describedby") ?? "").split(/\s+/);
-    return refs.map(id => text(content(document.getElementById(id)), 160)).filter(Boolean).join(" · ");
+    return refs.map(id => document.getElementById(id))
+      .filter(node => node && element.contains(node) && !node.closest('[hidden],[aria-hidden="true"]'))
+      .map(node => text(content(node), 160)).filter(Boolean).join(" · ");
   }
 
   function reference(element, current) {
@@ -265,6 +268,26 @@
     return uniqueRows;
   }
 
+  function chatScroller(list) {
+    for (let node = list; node && node !== document.body; node = node.parentElement) {
+      if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(getComputedStyle(node).overflowY)) return node;
+    }
+    return null;
+  }
+
+  // Virtual lists discard rows outside their viewport. An offset is only a hint:
+  // the same exact, unambiguous ID must be present again before any click.
+  function rememberOffsets(list, rows) {
+    const scroller = chatScroller(list);
+    if (!scroller) return;
+    const offset = scroller.scrollTop;
+    for (const id of rows.keys()) {
+      chatOffsets.delete(id);
+      chatOffsets.set(id, offset);
+      if (chatOffsets.size > 200) chatOffsets.delete(chatOffsets.keys().next().value);
+    }
+  }
+
   function recordOpenTeamsTime(current, rows) {
     const { spec } = current;
     const panel = unique(document, spec.livePanel);
@@ -282,11 +305,12 @@
     const time = readTime(last) || readTime(wrapper);
     const known = teamsHistoryTimes.get(id);
     const mid = last.getAttribute("data-mid");
-    if (time > (known?.timestamp ?? 0) ||
+    if ((!time && !current.fixture && (!known || mid !== known.mid)) ||
+        time > (known?.timestamp ?? 0) ||
         (time && known?.mid === mid && time === known.timestamp && known.eventKey === row.item.eventKey)) {
-      const preview = text(content(last.querySelector(spec.messageText)), 500);
+      const preview = text(content(messageBody(last, spec)), 500);
       teamsHistoryTimes.delete(id);
-      teamsHistoryTimes.set(id, { timestamp: time, eventKey: row.item.eventKey, mid, preview });
+      teamsHistoryTimes.set(id, { timestamp: time, eventKey: row.item.eventKey, mid, preview, listPreview: row.item.preview });
       if (teamsHistoryTimes.size > snapshotLimit) teamsHistoryTimes.delete(teamsHistoryTimes.keys().next().value);
     }
     return time && /^[A-Za-z0-9_:.+=%@~-]{1,240}$/.test(mid) ? { id, mid, time, panel, viewport: history } : null;
@@ -329,6 +353,7 @@
     const list = listFor(current);
     const ready = Boolean(list && !list.closest(current.spec.panel) && !list.closest(current.spec.livePanel));
     const teams = current.name === "teams";
+    if (teams && ready && !signedOut) rememberOffsets(list, rows);
     const signal = ready && !signedOut ? teams ? {
       viewport: list,
       context: "teams:chats",
@@ -340,8 +365,9 @@
     const continuous = !reset && signal && activity?.context === context && activity.signal?.viewport === signal.viewport;
     const prior = continuous ? activity.signal : null;
     const items = [...rows.values()].slice(0, snapshotLimit).map(({ item }) => {
-      const known = teamsHistoryTimes.get(item.id);
-      if (!item.timestamp && known?.eventKey === item.eventKey) {
+      const saved = teamsHistoryTimes.get(item.id);
+      const known = saved && (!item.preview || item.preview === saved.listPreview) ? saved : null;
+      if (!item.timestamp && known?.timestamp && known.eventKey === item.eventKey) {
         item.timestamp = known.timestamp;
         item.metadata.timeMeaning = "last_activity";
       }
@@ -407,14 +433,17 @@
             ["aria-expanded", "aria-label", "title", "data-value"].includes(record.attributeName))) {
           activity = undefined;
         }
-        clearTimeout(timer);
-        timer = setTimeout(publish, 160);
+        // Continuous DOM churn (presence, clocks, typing) must not starve snapshots.
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          publish();
+        }, 220);
       });
       observer.observe(document.documentElement, {
         subtree: true, childList: true, attributes: true, characterData: true,
         attributeFilter: ["aria-label", "aria-hidden", "aria-current", "aria-selected", "data-last-message-id",
           "data-conversation-id", "data-chat-id", "data-message-id", "data-itemid", "data-item-id",
-          "data-timestamp", "data-fui-tree-item-value", "data-convid", "data-track-thread-id", "data-last-visible", "datetime", "href", "title",
+          "data-timestamp", "data-fui-tree-item-value", "data-convid", "data-track-thread-id", "data-last-visible", "data-mid", "aria-describedby", "datetime", "href", "title",
           "aria-expanded", "data-value"]
       });
     }
@@ -426,13 +455,15 @@
     observer?.disconnect();
     observer = undefined;
     clearTimeout(timer);
+    timer = undefined;
     previous = undefined;
     activity = undefined;
     teamsHistoryTimes.clear();
+    chatOffsets.clear();
     outlookFrontiers.clear();
   }
 
-  function panelFor(current, target, row) {
+  function panelFor(current, target, row, reading = false) {
     if (session() !== current || blockedBySearch(current)) return null;
     const livePanel = unique(document, current.spec.livePanel);
     const panel = livePanel ?? unique(document, current.spec.panel);
@@ -441,8 +472,14 @@
     const route = readSourceRef(current.name, location.href, location.href, fixtureAllowed);
     if (explicit === false || (explicit && explicit !== target.ref) || (route && route !== target.ref)) return null;
     if (livePanel && current.name === "teams") {
-      const control = unique(panel, 'button[data-tid="sendMessageCommands-send"][data-track-thread-id]');
-      return row && control?.getAttribute("data-track-thread-id") === target.ref ? panel : null;
+      const buttons = matches(panel, 'button[data-tid="sendMessageCommands-send"][data-track-thread-id]');
+      if (buttons.length) {
+        const confirmed = row || (reading && (explicit === target.ref || route === target.ref));
+        return confirmed && buttons.length === 1 && buttons[0].getAttribute("data-track-thread-id") === target.ref ? panel : null;
+      }
+      // A read-only chat can lack a composer. Require an independent panel ID
+      // and its selected row. Never use this fallback to authorize a reply.
+      return reading && explicit === target.ref && row?.element.matches('[aria-selected="true"]') ? panel : null;
     }
     if (livePanel && current.name === "outlook") {
       const list = listFor(current);
@@ -840,11 +877,12 @@
     }
   }
 
-  async function openTarget(current, id, target) {
-    const getRow = () => collect(current).get(id);
-    const existing = panelFor(current, target, getRow());
+  async function openTarget(current, id, target, reading = false) {
+    const getRow = () => session() === current && !blockedBySearch(current) && collect(current).get(id);
+    const existing = panelFor(current, target, getRow(), reading);
     if (existing) return existing;
-    const row = getRow();
+    // Teams may briefly unmount its list while rendering a new snapshot.
+    const row = reading ? await waitFor(getRow, 1500) : getRow();
     if (!row) throw new Error("O item não está disponível na lista atual.");
     const anchor = row.element.matches("a[href]") ? row.element :
       [...row.element.querySelectorAll("a[href]")].find(link => hrefRef(link, current) === target.ref);
@@ -854,20 +892,39 @@
     if (!control || (anchor && hrefRef(anchor, current) !== target.ref)) {
       throw new Error("O navegador não apresentou um controle seguro para abrir o item.");
     }
+    if (reading && getRow()?.element !== row.element) throw new Error("A lista mudou durante a leitura.");
+    const previous = reading ? new Set(matches(document, current.spec.message).map(messageId).filter(Boolean)) : null;
     control.click();
-    const opened = await waitFor(() => panelFor(current, target, getRow()), 3000);
+    const opened = await waitFor(() => {
+      const panel = panelFor(current, target, getRow(), reading);
+      if (!panel || !reading) return panel;
+      // Teams can switch the thread ID before replacing the previous messages.
+      return matches(panel, current.spec.message).some(node => previous.has(messageId(node))) ? null : panel;
+    }, reading ? 5000 : 3000);
     if (!opened) throw new Error("A aba não confirmou o item selecionado.");
     return opened;
+  }
+
+  function messageId(node) {
+    return node.getAttribute("data-message-id") || node.getAttribute("data-mid") ||
+      /^chat-message-(.+)$/.exec(node.id)?.[1];
+  }
+
+  function messageBody(node, spec) {
+    return node.querySelector(spec.messageText) ??
+      (node.matches('[data-tid="chat-pane-message"][data-mid]') && !node.children.length ? node : null);
   }
 
   function readTeams(panel, spec) {
     const messages = new Map();
     const duplicateIds = new Set();
     for (const node of matches(panel, spec.message)) {
-      const id = node.getAttribute("data-message-id") || node.getAttribute("data-mid") ||
-        /^chat-message-(.+)$/.exec(node.id)?.[1];
+      const id = messageId(node);
+      // Both a wrapper and its inner message can expose the same stable ID.
+      // Sibling collisions remain ambiguous and are removed below.
+      if (node.querySelector(spec.message)) continue;
       if (!id || !/^[A-Za-z0-9_:.+=%@~-]{1,240}$/.test(id)) continue;
-      const messageText = body(content(node.querySelector(spec.messageText)), 4000);
+      const messageText = body(content(messageBody(node, spec)), 4000);
       if (!messageText) continue;
       if (messages.has(id)) {
         duplicateIds.add(id);
@@ -884,17 +941,47 @@
     return [...messages.values()];
   }
 
-  function page(messages, before = null, hasEarlier = true) {
+  function page(messages, before = null, hasEarlier = true, limit = 25) {
     const index = before ? messages.findIndex(message => message.id === before) : messages.length;
     if (index < 0) throw new Error("O navegador não confirmou a posição no histórico.");
-    const result = messages.slice(Math.max(0, index - 25), index);
-    return { messages: result, before: result.length && (index > 25 || hasEarlier) ? result[0].id : null };
+    // Reuse rows already loaded by Teams. Bound the serialized payload even
+    // when long messages require JSON escaping in Native Messaging.
+    let start = index;
+    let remaining = 120000;
+    while (start > 0 && index - start < limit) {
+      const row = messages[start - 1];
+      remaining -= row.text.length + row.author.length + row.id.length;
+      if (remaining < 0) break;
+      start--;
+    }
+    const result = messages.slice(start, index);
+    return { messages: result, before: result.length && (start > 0 || hasEarlier) ? result[0].id : null };
   }
 
   async function history(current, command, target) {
-    const panel = await openTarget(current, command.id, target);
+    if (current.name !== "teams" || document.hasFocus() || !chatOffsets.has(command.id) ||
+        blockedBySearch(current) || collect(current).has(command.id) || panelFor(current, target, null, true)) {
+      return readHistory(current, command, target);
+    }
+    const scroller = chatScroller(listFor(current));
+    if (!scroller) return readHistory(current, command, target);
+    const original = scroller.scrollTop;
+    scroller.scrollTop = chatOffsets.get(command.id);
+    const applied = scroller.scrollTop;
+    try {
+      return await readHistory(current, command, target);
+    } finally {
+      if (session() === current && !document.hasFocus() && scroller.isConnected && scroller.scrollTop === applied) {
+        scroller.scrollTop = original;
+      }
+    }
+  }
+
+  async function readHistory(current, command, target) {
     const { spec } = current;
-    const ensurePanel = () => panelFor(current, target, collect(current).get(command.id)) === panel;
+    const teams = current.name === "teams";
+    const panel = await openTarget(current, command.id, target, teams);
+    const ensurePanel = () => panelFor(current, target, collect(current).get(command.id), teams) === panel;
     if (current.name === "outlook") {
       if (command.before) return { messages: [], before: null };
       const mailBody = unique(panel, spec.mailBody);
@@ -908,26 +995,41 @@
         before: null
       };
     }
-    let messages = readTeams(panel, spec);
+    let messages = await waitFor(() => {
+      if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+      if (panel.matches('[aria-busy="true"]') || panel.querySelector(
+        '[data-tid="message-pane-list-viewport"][aria-busy="true"],[role="log"][aria-busy="true"]'
+      )) return null;
+      const loaded = readTeams(panel, spec);
+      return loaded.length ? loaded : null;
+    }, 4000);
     if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-    if (!messages.length) throw new Error("O Teams ainda não apresentou mensagens identificáveis.");
-    if (!command.before || messages.some(message => message.id === command.before) &&
-        messages[0].id !== command.before) return page(messages, command.before);
-    if (messages[0].id !== command.before) {
-      throw new Error("O navegador não confirmou a posição no histórico.");
-    }
+    if (!messages) throw new Error("O Teams ainda não apresentou mensagens identificáveis.");
+    if (!command.before) return page(messages, null, true, command.binding ? 80 : 25);
+    if (messages.findIndex(message => message.id === command.before) > 0) return page(messages, command.before);
     const history = unique(panel, spec.liveHistory) ?? unique(panel, spec.history);
     if (!history) return page(messages, command.before, false);
-    history.scrollTop = 0;
-    const more = await waitFor(() => {
-      if (!ensurePanel()) return null;
-      const loaded = readTeams(panel, spec);
-      const before = loaded.findIndex(message => message.id === command.before);
-      return before > 0 ? loaded : null;
-    }, 1200);
-    if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-    messages = more ?? readTeams(panel, spec);
-    return page(messages, command.before, Boolean(more));
+    const atEnd = history.scrollHeight - history.clientHeight - history.scrollTop <= 3;
+    try {
+      // A cursor restored from disk can precede the currently rendered window.
+      // Fetch bounded chunks only when the user explicitly requests older rows.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const first = messages[0].id;
+        history.scrollTop = 0;
+        const more = await waitFor(() => {
+          if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+          const loaded = readTeams(panel, spec);
+          return loaded.length && loaded[0].id !== first ? loaded : null;
+        }, 1100);
+        if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+        if (!more) return page(readTeams(panel, spec), command.before, false);
+        messages = more;
+        if (messages.findIndex(message => message.id === command.before) > 0) return page(messages, command.before);
+      }
+      return page(messages, command.before);
+    } finally {
+      if (atEnd && ensurePanel()) history.scrollTop = history.scrollHeight;
+    }
   }
 
   function composerText(element) {

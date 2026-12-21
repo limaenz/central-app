@@ -98,3 +98,51 @@ test("a frozen Outlook tab can wake only with ready search proof for its binding
   assert.equal(posts.at(-1).ok, false);
   assert.deepEqual(activations, [2, 1]);
 });
+
+test("a lost Teams listener reconnects once on the same tab without activation or reply replay", async () => {
+  const url = "https://teams.cloud.microsoft/v2/";
+  const tab = { id: 4, url, windowId: 2, active: false };
+  const binding = { id: "teams-binding", tabId: 4, origin: new URL(url).origin, name: "teams" };
+  const posts = [];
+  const bridge = { onMessage: event(), onDisconnect: event(), postMessage: value => posts.push(value) };
+  let attached = true;
+  let injections = 0;
+  let attempts = 0;
+  const api = {
+    alarms: { create() {}, onAlarm: event() },
+    runtime: { id: "fixture", onMessage: event(), connectNative: () => bridge },
+    storage: { session: { get: async () => ({ selection: { enabled: true, sources: { teams: binding } } }) } },
+    scripting: { executeScript: async ({ target }) => {
+      assert.equal(target.tabId, tab.id);
+      injections++;
+      attached = true;
+    } },
+    tabs: {
+      onRemoved: event(), onUpdated: event(), get: async () => tab,
+      sendMessage: async (id, message) => {
+        assert.equal(id, tab.id);
+        if (message.central === "command") attempts++;
+        if (!attached) throw new Error("Receiving end does not exist");
+        if (message.central === "start") return { binding: binding.id };
+        return { ok: true, result: { messages: [] } };
+      }
+    }
+  };
+  const request = { type: "command", requestId: "test", action: "history", id: "teams:48%3Anotes", binding: binding.id };
+  const context = vm.createContext({ browser: api, CentralConfig: { fixtureAllowed: false }, URL, setTimeout, request });
+  for (const file of ["contract.js", "background.js"]) {
+    vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), "utf8"), context);
+  }
+  await vm.runInContext("mutation", context);
+  attached = false;
+  await vm.runInContext("command(port, request)", context);
+  assert.equal(posts.at(-1).ok, true);
+  assert.equal(injections, 1);
+  assert.equal(attempts, 2);
+  attached = false;
+  Object.assign(request, { requestId: "send", action: "reply", text: "Uma vez" });
+  await vm.runInContext("command(port, request)", context);
+  assert.equal(posts.at(-1).result.state, "uncertain");
+  assert.equal(attempts, 3);
+  assert.equal(injections, 1);
+});

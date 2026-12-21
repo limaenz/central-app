@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import java.net.SocketTimeoutException
 import java.util.UUID
@@ -22,10 +23,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -36,6 +40,7 @@ data class Detail(
     val messages: List<Message> = emptyList(),
     val before: String? = null,
     val loading: Boolean = true,
+    val cached: Boolean = false,
     @get:StringRes val error: Int? = null,
 )
 data class ReplyView(
@@ -119,10 +124,86 @@ class Central(private val app: Application) {
     private var sync: Job? = null
     private var refresh: Job? = null
     private val inboxSync = Mutex()
+    private val chatHistory = ChatHistory()
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    private val offline = OfflineChats(app.noBackupFilesDir.resolve("teams-v1"), settings::key)
+    private var savedTeams: List<InboxItem> = emptyList()
+    private var historyId = settings.historyId
+    private var foreground = false
+    private val wakeSync = Channel<Unit>(Channel.CONFLATED)
+    private var recoverAfter = 0L
+    private var retries = 0
     private var view: Job? = null
     private var send: Job? = null
     private var notificationItem: Pair<String, String?>? = null
     private var pollingFailures = 0
+
+    init {
+        val binding = current.bindings[Source.Teams]
+        val id = historyId
+        if (id != null && binding != null && current.pairing != null) scope.launch {
+            val saved = withContext(disk) { offline.items("$id:$binding") }
+            if (historyId == id && current.bindings[Source.Teams] == binding) {
+                val items = current.items.withSavedChats(saved, binding)
+                if (current.items.isEmpty()) savedTeams = saved else saveIndex(items, binding)
+                current = current.copy(items = items)
+            }
+        }
+    }
+
+    private fun clearHistory() {
+        chatHistory.clear()
+        savedTeams = emptyList()
+        if (historyId == null) return
+        historyId = null
+        settings.historyId = null
+        scope.launch(disk) { offline.clear() }
+    }
+
+    private fun saveIndex(items: List<InboxItem>, binding: String?) {
+        if (binding == null) return
+        val next = items.filter { it.source == Source.Teams && it.binding == binding }.take(200)
+        if (next == savedTeams) return
+        val id = historyId ?: UUID.randomUUID().toString().also {
+            settings.historyId = it
+            historyId = it
+        }
+        savedTeams = next
+        scope.launch(disk) {
+            runCatching { offline.saveItems("$id:$binding", next) }.onFailure {
+                scope.launch {
+                    if (historyId == id && savedTeams === next) savedTeams = emptyList()
+                }
+            }
+        }
+    }
+
+    private fun saveHistory(detail: Detail) {
+        val page = chatHistory.remember(detail) ?: return
+        val item = detail.item
+        val binding = item.binding ?: return
+        if (savedTeams.none { it.id == item.id }) {
+            saveIndex(listOf(item) + savedTeams, binding)
+            current = current.copy(items = current.items.withSavedChats(listOf(item), binding))
+        }
+        val id = historyId ?: return
+        scope.launch(disk) {
+            runCatching { offline.savePage("$id:$binding", item, page) }.onFailure {
+                scope.launch {
+                    if (historyId == id) {
+                        chatHistory.retrySave(item)
+                        val active = current.detail
+                        if (active?.item?.id == item.id) current = current.copy(
+                            detail = active.copy(error = R.string.chat_storage_failed))
+                    }
+                }
+            }
+        }
+    }
+
+    fun onBackground() {
+        foreground = false
+    }
 
     fun pair(rawUrl: String, rawCode: String, tailscale: Boolean) {
         if (current.pairingBusy) return
@@ -151,6 +232,7 @@ class Central(private val app: Application) {
             try {
                 val token = pairWithRetry(endpoint, code)
                 settings.savePairing(endpoint, token)
+                clearHistory()
                 stopTasks()
                 notificationItem = null
                 app.getSystemService(NotificationManager::class.java).cancel(ALERT)
@@ -223,8 +305,17 @@ class Central(private val app: Application) {
     }
 
     fun resumeIfEnabled() {
+        foreground = true
+        retries = 0
         if (settings.enabled && sync?.isActive != true && current.pairing != null) {
             connect(startVpn = false)
+        } else if (settings.enabled) {
+            wakeSync.trySend(Unit)
+            val active = current.detail
+            if (current.connection == Connection.Connected && active != null && !active.loading &&
+                active.item.source == Source.Teams && current.sources[Source.Teams] == "ready" && chatHistory.open(active.item).loading) {
+                loadHistory(active.item)
+            }
         }
     }
 
@@ -248,16 +339,17 @@ class Central(private val app: Application) {
 
     fun forget() {
         disconnect()
+        clearHistory()
         settings.erasePairing()
         current = CentralState()
     }
 
     fun onServiceStart() {
         if (!settings.enabled || sync?.isActive == true) return
+        val pairing = current.pairing ?: return
+        val bridge = Bridge(pairing.endpoint, pairing.token)
         sync = scope.launch {
-            while (isActive && settings.enabled) {
-                val pairing = current.pairing ?: break
-                val bridge = Bridge(pairing.endpoint, pairing.token)
+            while (isActive && settings.enabled && current.pairing == pairing) {
                 try {
                     syncInbox(pairing, bridge)
                     if (!settings.enabled) break
@@ -269,10 +361,7 @@ class Central(private val app: Application) {
                 } catch (error: Exception) {
                     if (!settings.enabled) break
                     if (error is BridgeError && error.status == 401) {
-                        settings.enabled = false
-                        current = current.copy(connection = Connection.InvalidPairing,
-                            connectionMessage = R.string.connection_pairing_expired)
-                        app.stopService(Intent(app, ConnectionService::class.java))
+                        invalidatePairing()
                         break
                     }
                     val delayDuringTailscaleStartup = current.connection == Connection.Connecting &&
@@ -282,7 +371,13 @@ class Central(private val app: Application) {
                             connectionMessage = describe(error))
                     }
                 }
-                delay(if (current.connection == Connection.Connecting) 2_000L else 8_000L)
+                val interval = when {
+                    current.connection == Connection.Connecting -> 2_000L
+                    !foreground && current.connection == Connection.Unreachable -> 60_000L
+                    !foreground && current.reply?.unresolved != true -> 20_000L
+                    else -> 8_000L
+                }
+                withTimeoutOrNull(interval) { wakeSync.receive() }
             }
         }
     }
@@ -333,8 +428,19 @@ class Central(private val app: Application) {
         }
     }
 
+    private fun invalidatePairing() {
+        settings.enabled = false
+        stopTasks()
+        clearHistory()
+        notificationItem = null
+        current = current.copy(connection = Connection.InvalidPairing, items = emptyList(), detail = null,
+            sending = false, refreshing = false, drafts = emptyMap(), bindingRevision = current.bindingRevision + 1,
+            connectionMessage = R.string.connection_pairing_expired)
+        app.stopService(Intent(app, ConnectionService::class.java))
+    }
+
     private fun acceptPage(page: InboxPage) {
-        val wasConnected = current.connection == Connection.Connected
+        val previous = current
         val previousBindings = settings.sourceBindings
         val observedBindings = page.sourceDetails.mapNotNull { (source, detail) ->
             detail.binding?.let { source to it }
@@ -344,6 +450,8 @@ class Central(private val app: Application) {
             previousBindings[source]?.let { it != value } ?: settings.hasSynced
         }
         if (mergedBindings != previousBindings) settings.sourceBindings = mergedBindings
+        if (mergedBindings[Source.Teams] != previousBindings[Source.Teams] ||
+            page.sources[Source.Teams] == "signed_out") clearHistory()
         if (bindingChanged) {
             view?.cancel()
             send?.cancel()
@@ -359,8 +467,11 @@ class Central(private val app: Application) {
         val inboxItems = page.items.filter { item ->
             item.binding == mergedBindings[item.source] && page.sources[item.source] != "signed_out"
         }
+        val teamsBinding = mergedBindings[Source.Teams]
+        val items = inboxItems.withSavedChats(savedTeams, teamsBinding)
+        if (page.sources[Source.Teams] != "signed_out") saveIndex(items, teamsBinding)
         current = current.copy(connection = Connection.Connected, connectionMessage = null,
-            items = inboxItems, sources = page.sources, sourceDetails = page.sourceDetails,
+            items = items, sources = page.sources, sourceDetails = page.sourceDetails,
             capabilities = page.capabilities, bindings = mergedBindings, checkedAt = System.currentTimeMillis())
         if (!bindingChanged && settings.hasSynced && (page.teams > 0 || page.outlook > 0)) {
             val item = inboxItems.find { it.id == page.itemId && it.binding == page.itemBinding }
@@ -368,16 +479,31 @@ class Central(private val app: Application) {
                 sendNotification(page, item)
             }
         }
-        settings.saveProgress(page.cursor)
+        if (!settings.hasSynced || settings.cursor != page.cursor) settings.saveProgress(page.cursor)
         notificationItem?.let { (id, binding) ->
             notificationItem = null
             inboxItems.find { it.id == id && it.binding == binding }?.let(::open)
         }
         val active = current.detail
-        if (active != null && !active.loading && active.item.source == Source.Teams &&
-            (page.teams > 0 || !wasConnected) && active.error == null
-        ) {
-            loadHistory(active.item, refresh = true)
+        if (active != null && active.item.source == Source.Teams) {
+            val item = inboxItems.find { it.id == active.item.id && it.binding == active.item.binding } ?: active.item
+            if (!foreground || active.loading) return
+            if (item != active.item) current = current.copy(detail = active.copy(item = item))
+            if (page.sources[Source.Teams] in setOf("stale", "unavailable") && teamsBinding != null &&
+                "refresh" in page.capabilities && !current.refreshing && SystemClock.elapsedRealtime() >= recoverAfter) {
+                recoverAfter = SystemClock.elapsedRealtime() + 60_000L
+                refreshSources(Source.Teams)
+            } else if (active.needsSync(previous, page)) {
+                retries = 0
+                loadHistory(item)
+            } else if (active.error == R.string.chat_sync_paused && page.sources[Source.Teams] == "ready" &&
+                retries < 2 && inboxItems.any { it.id == item.id }) {
+                retries++
+                loadHistory(item)
+            }
+        } else if (active != null && !active.loading && previous.connection != Connection.Connected &&
+            active.error == R.string.connection_needed) {
+            loadHistory(active.item)
         }
     }
 
@@ -388,10 +514,25 @@ class Central(private val app: Application) {
 
     fun open(item: InboxItem) {
         val knownBinding = settings.sourceBindings[item.source]
-        if (knownBinding != null && item.binding != knownBinding) return
+        if (current.connection == Connection.InvalidPairing || current.sources[item.source] == "signed_out" ||
+            item.binding != knownBinding) return
         view?.cancel()
-        current = current.copy(detail = Detail(item))
-        loadHistory(item)
+        retries = 0
+        val detail = chatHistory.open(item)
+        current = current.copy(detail = detail)
+        val id = historyId
+        if (item.source == Source.Teams && !detail.cached && id != null && item.binding != null) {
+            view = scope.launch {
+                val page = withContext(disk) { offline.page("$id:${item.binding}", item) }
+                if (id != historyId || current.detail?.item != item) return@launch
+                if (page != null) {
+                    val local = detail.copy(messages = page.messages, before = page.before, cached = true)
+                    chatHistory.remember(local, fromDisk = true)
+                    current = current.copy(detail = local)
+                }
+                loadHistory(item)
+            }
+        } else if (detail.loading) loadHistory(item)
     }
 
     fun close() {
@@ -422,39 +563,58 @@ class Central(private val app: Application) {
 
     fun retryHistory() {
         val details = current.detail ?: return
-        if (!details.loading) loadHistory(details.item, refresh = details.messages.isNotEmpty())
+        if (details.loading || current.refreshing) return
+        val source = details.item.source
+        when {
+            current.connection != Connection.Connected -> connect()
+            source == Source.Teams && current.sources[source] != "ready" &&
+                "refresh" in current.capabilities -> refreshSources(source)
+            else -> loadHistory(details.item)
+        }
     }
 
-    private fun loadHistory(item: InboxItem, before: String? = null, refresh: Boolean = false) {
+    private fun loadHistory(item: InboxItem, before: String? = null) {
         val details = current.detail ?: return
         val pairing = current.pairing ?: return
-        if (current.connection != Connection.Connected) {
+        val teams = item.source == Source.Teams
+        view?.cancel()
+        if (current.connection != Connection.Connected || teams && current.sources[item.source] != "ready") {
             current = current.copy(detail = details.copy(loading = false,
-                error = R.string.connection_needed))
+                error = if (teams) R.string.chat_sync_paused else R.string.connection_needed))
             return
         }
-        view?.cancel()
-        current = current.copy(detail = details.copy(loading = !refresh, error = null))
+        current = current.copy(detail = details.copy(loading = true, error = null))
         view = scope.launch {
             try {
                 val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before, item.binding)
                 val active = current.detail?.takeIf { it.item.id == item.id && it.item.binding == item.binding }
                     ?: return@launch
-                val history = when {
-                    before != null -> (page.messages + active.messages).distinctBy(Message::id)
-                    refresh && active.messages.isNotEmpty() && page.messages.any { newer ->
-                        active.messages.any { it.id == newer.id }
-                    } -> (active.messages + page.messages).distinctBy(Message::id)
-                    else -> page.messages
-                }
-                val cursor = if (refresh && history.size > page.messages.size) active.before else page.before
-                current = current.copy(detail = active.copy(messages = history, before = cursor,
-                    loading = false, error = null))
+                val loaded = active.withPage(page, older = before != null)
+                retries = 0
+                saveHistory(loaded)
+                current = current.copy(detail = loaded)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val active = current.detail?.takeIf { it.item.id == item.id } ?: return@launch
-                current = current.copy(detail = active.copy(loading = false, error = describe(error)))
+                val active = current.detail?.takeIf { it.item.id == item.id && it.item.binding == item.binding }
+                    ?: return@launch
+                if (error is BridgeError && error.status == 401) {
+                    invalidatePairing()
+                    return@launch
+                }
+                if (error is BridgeError && error.code == "binding_changed") {
+                    clearHistory()
+                    close()
+                    return@launch
+                }
+                val temporary = when (error) {
+                    is BridgeError -> error.code == "browser_unavailable" ||
+                        (error.code == "item_unknown" && active.messages.isNotEmpty())
+                    is javax.net.ssl.SSLException -> false
+                    else -> error is java.io.IOException
+                }
+                val reason = if (teams && temporary) R.string.chat_sync_paused else describe(error)
+                current = current.copy(detail = active.copy(loading = false, error = reason))
             }
         }
     }
@@ -511,7 +671,7 @@ class Central(private val app: Application) {
         }
         current = current.withReply(pending.itemId, result, message)
         if (result.delivery == Delivery.Sent) {
-            current.detail?.item?.takeIf { it.id == pending.itemId }?.let { loadHistory(it, refresh = true) }
+            current.detail?.item?.takeIf { it.id == pending.itemId }?.let { loadHistory(it) }
         }
     }
 

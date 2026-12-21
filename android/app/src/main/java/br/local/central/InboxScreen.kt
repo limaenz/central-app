@@ -86,9 +86,14 @@ internal fun InboxScreen(
     val localFacets = remember(state.items) { InboxFacets.collect(state.items) }
     val facets = page?.facets ?: localFacets
     val visible = remember(page, state.items, state.bindings, state.sources, filters) {
-        page?.items?.filter { item ->
-            item.binding == state.bindings[item.source] && state.sources[item.source] != "signed_out"
-        } ?: visibleInbox(state.items, filters)
+        val result = page
+        if (result == null) visibleInbox(state.items, filters) else {
+            val rows = result.items.filter { item ->
+                item.binding == state.bindings[item.source] && state.sources[item.source] != "signed_out"
+            }
+            if (result.next != null) rows else rows.withSavedChats(
+                visibleInbox(state.items, filters), state.bindings[Source.Teams])
+        }
     }
 
     LaunchedEffect(filters, remote, retry, state.items, state.refreshRevision) {

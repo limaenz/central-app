@@ -4,9 +4,9 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 
 [English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
-## [Downloads v0.3.0](https://github.com/limaenz/central-app/releases/tag/v0.3.0)
+## [Downloads v0.4.0](https://github.com/limaenz/central-app/releases/tag/v0.4.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.3.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.3.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.4.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.4.0/SHA256SUMS)
 
 A lupa do chat pesquisa por autor e texto nas mensagens já carregadas. Use as setas para percorrer os resultados sem perder o contexto. Ao fechar a busca, você volta ao ponto de leitura.
 
@@ -26,6 +26,8 @@ _Conversa e busca com mensagens fictícias._
 | **Busca e filtros** | Pesquisa nos itens sincronizados, filtros combinados e visões salvas no aparelho |
 | **Busca na origem** | Consulta sob demanda no Teams e no Outlook, inclusive com a janela do navegador em segundo plano. No Teams, exibe prévias de Mensagens |
 | **Conexão** | Pareamento com a ponte, HTTPS na rede privada e pausa persistente de sincronização pelo app |
+
+O Android guarda uma cópia criptografada da lista do Teams e das mensagens já carregadas. Você pode fechar o app e voltar a ler e pesquisar essas conversas sem rede ou computador. O armazenamento é limitado a 5 MiB. Mensagens inéditas e envios dependem da sessão conectada. Consulte os [limites do histórico local](docs/INSTALACAO.md#uso-diário).
 
 A Central usa os controles e os dados renderizados pelas páginas, sem Microsoft Graph. As listas de conversas e e-mails mostram primeiro as atividades mais recentes. O histórico do Teams vai da mensagem mais antiga à mais recente e abre no fim da conversa. Horários do Outlook que chegam sem fuso aparecem como informados pela caixa. A lista indica também quando a última sincronização de uma origem ficou desatualizada. A interface segue o idioma do aparelho e está disponível em português, inglês e espanhol.
 

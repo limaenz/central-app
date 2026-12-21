@@ -210,7 +210,10 @@ class BrowserRouter:
 
     def command(self, source, action, *, binding=None, **extra):
         activity = self.activity[source]
-        if not activity.acquire(blocking=False):
+        # Leaving a chat cancels the phone request, but the tab can still be
+        # finishing that read. Give the next read a short, bounded turn.
+        wait = 2 if source == "teams" and action == "history" else 0
+        if not activity.acquire(timeout=wait):
             raise BrowserError("O navegador já está atendendo a outra ação nesta origem.")
         try:
             with self.lock:

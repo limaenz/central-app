@@ -4,11 +4,13 @@ Central de Trabalho is a native Android inbox for the Teams Web and Outlook Web 
 
 [Português](README.md) · [APK and extension downloads](https://github.com/limaenz/central-app/releases/latest) · [Full setup guide in Portuguese](docs/INSTALACAO.md)
 
+Android keeps an encrypted copy of the Teams list and previously loaded messages. Reopen the app to read and search saved conversations offline, even when the computer is off. Local storage is capped at 5 MiB. New messages and replies still require a connected session.
+
 Conversation and email lists are newest first. Teams chat history is oldest first and opens at the latest message.
 
-## [Downloads v0.3.0](https://github.com/limaenz/central-app/releases/tag/v0.3.0)
+## [Downloads v0.4.0](https://github.com/limaenz/central-app/releases/tag/v0.4.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.3.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.3.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.4.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.4.0/SHA256SUMS)
 
 Search loaded messages by author or text. The arrows move between matches and keep the surrounding conversation visible. Closing search restores your reading position.
 

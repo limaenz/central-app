@@ -98,7 +98,11 @@ class Settings(context: Context) {
 
     fun erasePairing() { check(preferences.edit().clear().commit()) }
 
-    private fun key(): SecretKey {
+    var historyId: String?
+        get() = preferences.getString("historyId", null)
+        set(value) { check(preferences.edit().putString("historyId", value).commit()) }
+
+    internal fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         return (store.getKey(KEY, null) as? SecretKey) ?: KeyGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore"

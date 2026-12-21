@@ -40,6 +40,12 @@
     <string name="thread_no_search_results">No matching messages in the loaded history.</string>
     <string name="thread_load_older">Load older messages</string>
     <string name="thread_loading">Loading…</string>
+    <string name="chat_sync_paused">History could not sync yet.</string>
+    <string name="chat_last_sync">Showing the last synced messages.</string>
+    <string name="chat_updating">Updating messages…</string>
+    <string name="chat_storage_failed">Could not save this chat offline.</string>
+    <string name="chat_preview">Inbox preview</string>
+    <string name="chat_draft_only">You can write a draft. Sending is paused.</string>
     <string name="thread_empty">No content available.</string>
     <string name="thread_you">You</string>
     <string name="message">Message</string>

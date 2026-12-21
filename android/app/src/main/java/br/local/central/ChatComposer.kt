@@ -29,15 +29,12 @@ internal fun ChatComposer(state: CentralState, item: InboxItem, central: Central
     val text = state.drafts[item.id].orEmpty()
     val reply = state.reply?.takeIf { it.itemId == item.id }
     val blocked = when {
-        state.connection != Connection.Connected -> R.string.connection_needed
         state.reply?.unresolved == true && reply == null -> R.string.chat_other_pending
-        state.sources[Source.Teams] == "signed_out" -> R.string.source_sign_in
-        state.sources[Source.Teams] == "frozen" -> R.string.source_frozen
-        state.sources[Source.Teams] == "discarded" -> R.string.source_discarded
-        state.sources[Source.Teams] != "ready" -> R.string.source_waiting
+        state.connection != Connection.Connected || state.sources[Source.Teams] != "ready" -> R.string.chat_draft_only
         else -> null
     }
-    val enabled = text.isNotBlank() && !state.sending && !state.pairingBusy && blocked == null && reply?.unresolved != true
+    val enabled = text.isNotBlank() && !state.sending && !state.pairingBusy && state.detail?.loading != true &&
+        blocked == null && reply?.unresolved != true
     val delivery = reply?.result?.delivery
     var confirmed by remember { mutableStateOf(false) }
     var previous by remember { mutableStateOf(delivery) }
@@ -56,7 +53,7 @@ internal fun ChatComposer(state: CentralState, item: InboxItem, central: Central
     val pressed by button.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed) 0.96f else 1f, tween(120, easing = CentralEase))
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        ReplyStatus(reply, blocked, state.connection == Connection.Connected) { central.dismissUncertain(item.id) }
+        ReplyStatus(reply, blocked.takeUnless { it == R.string.chat_draft_only && text.isBlank() }, state.connection == Connection.Connected) { central.dismissUncertain(item.id) }
         Surface(shape = RoundedCornerShape(28.dp), color = colors.surface,
             border = BorderStroke(1.dp, if (focused) colors.outline else colors.outlineVariant)) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),

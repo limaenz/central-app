@@ -5,6 +5,7 @@ A Central executa o app Android e mantém a ponte e a extensão na máquina em q
 ```mermaid
 flowchart LR
     A["Android<br/>Kotlin e Jetpack Compose"] <-->|HTTPS privado| P["Ponte local<br/>Python e SQLite"]
+    A <-->|Leitura local| C["Histórico do Teams<br/>criptografado no aparelho"]
     P <-->|Native Messaging| E["Extensão<br/>com abas vinculadas"]
     E <-->|Interface renderizada| T["Teams Web"]
     E <-->|Interface renderizada| O["Outlook Web"]
@@ -18,13 +19,21 @@ A ponte armazena o recorte sincronizado no computador. Ela distingue o horário 
 
 Os avisos de uma origem vinculada dependem de um sinal confirmado durante observações contínuas. Vincular uma aba, enriquecer um item, descobrir histórico ou percorrer uma lista antiga atualiza o recorte sem representar uma chegada. O app consulta a ponte periodicamente, recupera avisos pelo cursor de eventos e exibe o último snapshot de cada origem.
 
+Quando a caixa permanece igual, a ponte responde à consulta condicional do Android com HTTP 304. O app reutiliza a resposta anterior para o mesmo cursor. As respostas com novos avisos ficam fora dessa reutilização.
+
+## Histórico offline do Teams
+
+O Android lê o índice local ao iniciar. Ao abrir um chat, consulta primeiro as seis conversas mantidas em memória e, se necessário, lê o arquivo daquela conversa em segundo plano. O app pode exibir a cópia salva enquanto busca mensagens mais recentes. Uma falha de leitura preserva a cópia disponível e o texto de uma prévia fica separado do histórico.
+
+O índice e os históricos são comprimidos e criptografados separadamente, com o pareamento e o vínculo do Teams associados à cópia. O limite de 5 MiB inclui o índice e os arquivos de histórico. Consulte os [limites por conversa e as condições de remoção](INSTALACAO.md#uso-diário).
+
 ## Ações do Android
 
 | Ação | Percurso |
 | --- | --- |
-| **Pesquisar itens sincronizados** | A ponte filtra os metadados no SQLite e entrega uma página de resultados. |
+| **Pesquisar itens sincronizados** | A ponte filtra os metadados no SQLite e entrega uma página de resultados. Sem conexão, o Android filtra os itens disponíveis no aparelho. |
 | **Buscar na aba** | Quando o adaptador anuncia suporte, a ponte solicita a busca pela interface da aba. O resultado é devolvido separadamente, e os itens continuam fechados. O termo chega ao serviço que executa a busca. |
-| **Abrir mensagem ou e-mail** | A extensão verifica o item na aba vinculada e lê o painel correspondente. O histórico do Teams depende das mensagens carregadas pela interface. |
+| **Abrir mensagem ou e-mail** | O Teams permite consultar a cópia local. Para obter mais mensagens ou ler um e-mail, a extensão verifica o item na aba vinculada e lê o painel correspondente. |
 | **Responder no Teams** | A extensão confere o destino e o compositor. A ponte associa um identificador à tentativa e o app acompanha a confirmação. Se o navegador deixa de confirmar após acionar o envio, o app apresenta a tentativa como incerta. |
 | **Conectar e desconectar** | O app inicia ou pausa a consulta HTTPS. Em modo Tailscale, aciona também o cliente oficial instalado no Android. |
 

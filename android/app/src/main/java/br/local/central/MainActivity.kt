@@ -146,6 +146,11 @@ class MainActivity : ComponentActivity() {
         central.resumeIfEnabled()
     }
 
+    override fun onStop() {
+        central.onBackground()
+        super.onStop()
+    }
+
 }
 
 @Composable

@@ -248,6 +248,18 @@ async function command(connection, message) {
       if (message.action === "reply") {
         return { ok: true, result: { state: "uncertain", error: "A aba mudou durante a operação." } };
       }
+      // Reconnect a missing content listener once, without activating or
+      // reloading the tab. No recovery path may replay a send.
+      if (message.action === "history" && source === "teams" && message.binding === binding.id) {
+        const selected = await load();
+        const live = selected.sources[source];
+        const tab = await api.tabs.get(binding.tabId);
+        if (connection === port && selected.enabled && live?.id === binding.id && !live.signedOut &&
+            !tab.frozen && !tab.discarded && sameTab(live, { tab, url: tab.url })) {
+          await attach(live, true);
+          return await dispatch(tab.id, message);
+        }
+      }
       throw stoppedError();
     }
   })();

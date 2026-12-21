@@ -40,6 +40,12 @@
     <string name="thread_no_search_results">Nenhuma mensagem nas páginas carregadas corresponde à pesquisa.</string>
     <string name="thread_load_older">Carregar anteriores</string>
     <string name="thread_loading">Carregando…</string>
+    <string name="chat_sync_paused">Histórico ainda não sincronizado.</string>
+    <string name="chat_last_sync">Exibindo as últimas mensagens sincronizadas.</string>
+    <string name="chat_updating">Atualizando mensagens…</string>
+    <string name="chat_storage_failed">Não foi possível salvar a conversa offline.</string>
+    <string name="chat_preview">Prévia da caixa de entrada</string>
+    <string name="chat_draft_only">Você pode escrever um rascunho. O envio está pausado.</string>
     <string name="thread_empty">Nenhum conteúdo disponível.</string>
     <string name="thread_you">Você</string>
     <string name="message">Mensagem</string>

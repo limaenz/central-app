@@ -1,5 +1,19 @@
 # Histórico de versões
 
+## [0.4.0](https://github.com/limaenz/central-app/releases/tag/v0.4.0) — 2026-12-21
+
+### Histórico offline do Teams
+
+- O Android restaura a lista de conversas e as mensagens salvas ao reabrir a Central. A leitura e a busca dentro do chat funcionam sem rede. A tela identifica a última cópia sincronizada ou mostra a prévia da caixa quando ainda não há histórico.
+- O app comprime e criptografa os dados com uma chave do Android Keystore. A cópia local ocupa até 5 MiB, com até 200 itens na lista, 64 históricos e 160 mensagens por conversa. Desconectar preserva os dados. Remover o pareamento apaga a cópia.
+- O app tenta recuperar leituras interrompidas e atualiza o chat aberto quando a conexão retorna. A ponte evita transferir a caixa inteira quando nada mudou. As consultas em segundo plano são menos frequentes.
+
+### Correções de sincronização
+
+- A extensão aguarda o carregamento do painel e verifica a conversa durante a troca de chat. Uma única mensagem representada por elementos aninhados deixa de ser descartada como duplicada.
+- A leitura recupera linhas de conversas que saíram da área visível e pode restabelecer a comunicação com a aba sem ativá-la. A recuperação não repete envios.
+- A sincronização acompanha mudanças contínuas na página e atualiza prévias mesmo quando o Teams não informa o horário. A leitura de mensagens inéditas e o envio ainda precisam da ponte e da sessão autenticada.
+
 ## 0.3.0 — 2026-12-21
 
 - Conversas do Teams com balões escuros, horários, separadores por dia e agrupamento por autor. A seta flutuante volta às mensagens recentes.

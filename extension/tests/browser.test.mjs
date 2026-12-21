@@ -645,3 +645,125 @@ test("live Teams search returns only message previews and restores the same chat
       snapshot.items.some(item => item.id === "teams:search:1"))), false);
   });
 });
+
+test("Teams history waits for the selected chat to finish rendering without focus", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      document.querySelectorAll("nav button")[1].addEventListener("click", () => {
+        const list = document.querySelector('main [role="log"]');
+        const message = list.firstElementChild;
+        list.replaceChildren();
+        setTimeout(() => list.append(message), 350);
+      });
+    });
+    const other = await browser.newPage();
+    await other.bringToFront();
+    const result = await command(tab, secondTeamId, "history");
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.result.messages.map(message => message.id), ["otherchat"]);
+  });
+});
+
+test("Teams never returns the previous chat while the panel ID switches first", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      const button = document.querySelectorAll("nav button")[1];
+      button.addEventListener("click", event => {
+        event.stopImmediatePropagation();
+        document.querySelector("main").dataset.conversationId = button.dataset.conversationId;
+        setTimeout(() => open(button), 300);
+      }, { capture: true });
+    });
+    const result = await command(tab, secondTeamId, "history");
+    assert.deepEqual(result.result.messages.map(message => message.id), ["otherchat"]);
+  });
+});
+
+test("Teams reads a selected read-only panel with its own ID but cannot use it to send", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      document.querySelector("main").dataset.tid = "message-pane-layout";
+      document.querySelector("main button").remove();
+    });
+    const result = await command(tab, teamId, "history");
+    assert.equal(result.result.messages.length, 25);
+    const reply = await command(tab, teamId, "reply", { text: "Não enviar" });
+    assert.equal(reply.result.state, "failed");
+    assert.equal(await tab.locator("textarea").inputValue(), "");
+  });
+});
+
+test("Teams reads a message shown in nested wrappers once without accepting ambiguous siblings", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      document.querySelector("main [role=log]").innerHTML = `
+        <div data-tid="chat-pane-item" id="chat-message-m1">
+          <div data-tid="chat-pane-message" data-mid="m1"><span data-message-content>Teste</span></div>
+        </div>
+        <div data-tid="chat-pane-message" data-mid="m2"><span data-message-content>Ambígua</span></div>
+        <div data-tid="chat-pane-message" data-mid="m2"><span data-message-content>Outra</span></div>
+        <div data-tid="chat-pane-message" data-mid="m3"><span data-message-content>Última</span></div>`;
+    });
+    const read = await command(tab, teamId, "history");
+    assert.deepEqual(read.result.messages.map(m => m.id), ["m1", "m3"]);
+  });
+});
+
+test("a background history read finds a virtualized chat and restores the list position", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(async () => {
+      Object.defineProperty(document, "hasFocus", { value: () => false });
+      const list = document.querySelector("nav");
+      list.style.cssText = "height:80px;overflow-y:auto";
+      list.insertAdjacentHTML("beforeend", '<div style="height:600px"></div>');
+      const target = list.querySelectorAll("button")[1];
+      await globalThis.extensionMessage({ central: "start", name: "teams" });
+      list.addEventListener("scroll", () => {
+        if (list.scrollTop === 0) list.append(target);
+        else target.remove();
+      });
+      target.remove();
+      list.scrollTop = 400;
+    });
+    const result = await command(tab, secondTeamId, "history");
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.result.messages[0].id, "otherchat");
+    assert.equal(await tab.locator("nav").evaluate(list => list.scrollTop), 400);
+  });
+});
+
+test("live Teams updates the same chat during continuous mutations without a timestamp", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams", "https://teams.cloud.microsoft");
+    await tab.evaluate(async () => {
+      document.body.innerHTML = `
+        <div role="tree" data-tid="simple-collab-dnd-rail">
+          <div role="treeitem" data-testid="list-item" data-item-type="chat"
+               data-fui-tree-item-value="folder/48:notes" aria-describedby="prev">
+            <span role="text">Notas</span><span id="prev">Uma prévia</span>
+          </div>
+        </div>
+        <div data-tid="message-pane-layout">
+          <div data-tid="message-pane-list-viewport">
+            <div data-tid="chat-pane-message" data-mid="m1" data-last-visible="true">Primeira</div>
+          </div>
+          <button data-tid="sendMessageCommands-send" data-track-thread-id="48:notes">Enviar</button>
+        </div><div id="presence"></div>`;
+      await globalThis.extensionMessage({ central: "start", name: "teams" });
+      const message = document.querySelector("[data-mid]");
+      message.dataset.mid = "m2";
+      message.textContent = "Segunda";
+      setInterval(() => { document.querySelector("#presence").textContent = String(Date.now()); }, 60);
+    });
+    await tab.waitForFunction(() => globalThis.snapshots.at(-1)?.items[0]?.preview === "Segunda", null, { timeout: 2500 });
+    const row = await tab.evaluate(() => globalThis.snapshots.at(-1).items[0]);
+    assert.equal(row.eventKey, "message:m2");
+    assert.equal(row.timestamp, 0);
+    assert.equal(row.arrival, undefined);
+  });
+});

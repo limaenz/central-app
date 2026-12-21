@@ -119,6 +119,27 @@ class BridgeTest(unittest.TestCase):
             time.sleep(0.03)
         self.fail(f"Estado não atingido: {result}")
 
+    def test_inbox_validators_require_auth_and_change_with_the_snapshot(self):
+        headers = {"Authorization": "Bearer " + self.pair()}
+        url = self.url + "/v1/inbox?after=1"
+        with urlopen(Request(url, headers=headers), timeout=6) as response:
+            headers["If-None-Match"] = response.headers["ETag"]
+        with self.assertRaises(HTTPError) as unchanged:
+            urlopen(Request(url, headers=headers), timeout=6)
+        self.assertEqual(unchanged.exception.code, 304)
+        self.assertEqual(unchanged.exception.read(), b"")
+        unchanged.exception.close()
+        with self.assertRaises(HTTPError) as denied:
+            urlopen(Request(url, headers={"If-None-Match": headers["If-None-Match"]}), timeout=6)
+        self.assertEqual(denied.exception.code, 401)
+        denied.exception.close()
+        self.snapshot(self.attach_browser(lambda *_: None), "teams", "atividade")
+        self.until(lambda: self.request("/v1/inbox", token=headers["Authorization"][7:])[1],
+                   lambda inbox: bool(inbox["items"]))
+        with urlopen(Request(url, headers=headers), timeout=6) as response:
+            self.assertNotEqual(response.headers["ETag"], headers["If-None-Match"])
+            self.assertEqual(json.load(response)["items"][0]["id"], TEAMS)
+
     def test_pairing_catch_up_history_and_idempotent_reply(self):
         commands = []
 
@@ -419,6 +440,18 @@ class FrozenSearchTest(unittest.TestCase):
 
     def source_status(self, source="outlook"):
         return self.router.inbox(0)["sourceDetails"][source]
+
+    def test_teams_read_waits_for_previous_action_then_rechecks_the_binding(self):
+        self.snapshot("ready", source="teams", mode="baseline")
+        activity = self.router.activity["teams"]
+        activity.acquire()
+        release = threading.Timer(0.1, activity.release)
+        release.start()
+        self.addCleanup(release.join)
+        self.peer.call = lambda request, timeout: {"ok": True, "result": {"messages": [], "before": None}}
+        self.assertEqual(self.router.history(TEAMS, None, "binding-1")["messages"], [])
+        with self.assertRaises(BrowserError):
+            self.router.history(TEAMS, None, "binding-2")
 
     def test_frozen_search_retains_only_the_source_and_binding_previously_verified(self):
         for source, item in (("outlook", OUTLOOK), ("teams", TEAMS)):

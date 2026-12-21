@@ -1,3 +1,4 @@
+import hashlib
 import json
 import socket
 import threading
@@ -32,7 +33,20 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def respond(self, status, value):
         payload = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode()
+        # Conditional requests are checked only after authentication. Cover the
+        # entire inbox, including metadata-only edits and source state changes.
+        tag = None
+        if status == 200 and self.command == "GET" and urlsplit(self.path).path == "/v1/inbox":
+            tag = '"' + hashlib.sha256(payload).hexdigest() + '"'
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
         self.send_response(status)
+        if tag:
+            self.send_header("ETag", tag)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")

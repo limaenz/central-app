@@ -213,12 +213,23 @@ async function main() {
     )).data;
     assert.equal(catchUp.itemId, chat.id);
     assert.deepEqual((await call("/v1/inbox?after=" + catchUp.cursor)).data.updates, { teams: 0, outlook: 0 });
+    // A background read must not activate Teams, even briefly.
+    await outlook.bringToFront();
+    await popup.evaluate(() => {
+      globalThis.tabChanges = [];
+      chrome.tabs.onActivated.addListener(({ tabId }) => globalThis.tabChanges.push(tabId));
+    });
+    const otherChat = inbox.items.find(item => item.id === "teams:19%3Apiloto02%40thread.v2");
+    const otherHistory = await call("/v1/history", { id: otherChat.id, binding: chat.binding });
+    assert.equal(otherHistory.status, 200, JSON.stringify(otherHistory.data));
+    assert.deepEqual(otherHistory.data.messages.map(message => message.id), ["otherchat"]);
     const first = await call("/v1/history", { id: chat.id, binding: chat.binding });
     assert.equal(first.status, 200, JSON.stringify(first.data));
-    assert(first.data.messages.length > 0);
+    assert.equal(first.data.messages.length, 28);
     assert(first.data.before);
     const older = await call("/v1/history", { id: chat.id, binding: chat.binding, before: first.data.before });
     assert.equal(older.status, 200);
+    assert.deepEqual(await popup.evaluate(() => globalThis.tabChanges), []);
     assert(older.data.messages.length > 0);
     assert(older.data.messages.some((message) => !first.data.messages.find((previous) => previous.id === message.id)));
     const email = await call("/v1/history", { id: mail.id, binding: mail.binding });

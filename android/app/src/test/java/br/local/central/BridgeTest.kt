@@ -181,6 +181,26 @@ class BridgeTest {
         }
     }
 
+    @Test fun unchangedInboxReusesParsedPageOnlyForTheSameCursor() = fixture({ request ->
+        when (request.path) {
+            "/v1/inbox?after=1" -> if (request.getHeader("If-None-Match") == "v1") {
+                MockResponse().setResponseCode(304)
+            } else MockResponse().setHeader("ETag", "v1")
+                .setBody("""{"cursor":1,"items":[],"updates":{},"sources":{}}""")
+            else -> {
+                check(request.getHeader("If-None-Match") == null)
+                MockResponse().setBody("""{"cursor":2,"items":[],"updates":{},"sources":{}}""")
+            }
+        }
+    }) { url ->
+        runBlocking {
+            val api = Bridge(Endpoint.parse(url, false), "fixture-token")
+            val original = api.inbox(1)
+            assertTrue(original === api.inbox(1))
+            assertEquals(2L, api.inbox(2).cursor)
+        }
+    }
+
     @Test fun redirectIsRejectedBeforeForwardingTheBearer() = fixture({ request ->
         check(request.requestUrl?.encodedPath == "/v1/inbox")
         MockResponse().setResponseCode(307).setHeader("Location", "/unexpected")
