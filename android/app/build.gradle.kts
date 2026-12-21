@@ -6,10 +6,8 @@ plugins {
 
 val licensedAssets = layout.buildDirectory.dir("generated/central-legal")
 val copyProjectLicense by tasks.registering(Sync::class) {
-    from(rootProject.file("../LICENSE"), rootProject.file("../NOTICE")) {
-        into("legal")
-    }
-    into(licensedAssets)
+    from(rootProject.files("../LICENSE", "../NOTICE"))
+    into(licensedAssets.map { it.dir("legal") })
 }
 tasks.named("preBuild") { dependsOn(copyProjectLicense) }
 
