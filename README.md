@@ -4,6 +4,19 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 
 [English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
+## [Downloads v0.3.0](https://github.com/limaenz/central-app/releases/tag/v0.3.0)
+
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.3.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.3.0/SHA256SUMS)
+
+A lupa do chat pesquisa por autor e texto nas mensagens já carregadas. Use as setas para percorrer os resultados sem perder o contexto. Ao fechar a busca, você volta ao ponto de leitura.
+
+<p>
+  <img src="docs/images/chat.png" alt="Conversa no Teams" width="260">
+  <img src="docs/images/chat-search.png" alt="Busca no histórico" width="260">
+</p>
+
+_Conversa e busca com mensagens fictícias._
+
 ## O que funciona
 
 | Recurso | O que aparece no Android |
@@ -39,7 +52,7 @@ Teams Web e Outlook Web
 
 A ponte mantém títulos, prévias, metadados e avisos recentes no computador. O app consulta os detalhes conforme o usuário abre os itens. A cobertura acompanha o recorte que o site renderiza. Consulte a [arquitetura](docs/ARQUITETURA.md) para ver o percurso de cada operação e a [política de segurança](SECURITY.md) para ver o que fica armazenado.
 
-## Compatibilidade da prévia
+## Compatibilidade
 
 | Componente | Cobertura |
 | --- | --- |

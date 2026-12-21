@@ -1,6 +1,12 @@
 Central App
 Copyright 2026 limaenz and contributors
 
+Central App is distributed under the Apache License, Version 2.0 (see LICENSE).
+The Android app uses AndroidX and Jetpack Compose, Kotlin and kotlinx.coroutines,
+ZXing Android Embedded (JourneyApps) and ZXing Core (ZXing authors).
+The interface palette is inspired by Omarchy Vantablack:
+https://omarchytheme.com/themes/vantablack/
+
 This project includes the Gradle Wrapper distributed by Gradle Inc. and its
 contributors. Third-party dependencies retain their respective licenses and
 copyright notices.

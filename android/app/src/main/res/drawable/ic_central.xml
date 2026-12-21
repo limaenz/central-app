@@ -1,10 +1,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp"
-    android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="@color/vantablack_selection"
-        android:pathData="M10,3h28a7,7 0,0 1,7 7v28a7,7 0,0 1,-7 7h-28a7,7 0,0 1,-7 -7v-28a7,7 0,0 1,7 -7z" />
-    <path android:fillColor="@color/vantablack_foreground"
-        android:pathData="M12,13h24v18H21l-6,5v-5h-3z" />
-    <path android:fillColor="@color/vantablack_selection"
-        android:pathData="M17,18h14v2h-14zM17,24h10v2h-10z" />
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@color/vantablack_background" android:pathData="M0,0H24V24H0Z" />
+    <path android:fillColor="@color/vantablack_selection" android:pathData="M1,1H23V23H1Z M2,2V22H22V2Z" android:fillType="evenOdd" />
+    <group android:pivotX="12" android:pivotY="12" android:scaleX="0.78" android:scaleY="0.78">
+        <path android:fillColor="@color/vantablack_foreground"
+            android:pathData="M21,5L18,8A7,7 0,1 0,18,16L21,19A11,11 0,1 1,21,5Z M10,10H21V14H14L10,17Z" />
+    </group>
 </vector>

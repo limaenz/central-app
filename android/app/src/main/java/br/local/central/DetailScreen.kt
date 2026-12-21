@@ -1,0 +1,229 @@
+package br.local.central
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+internal fun DetailScreen(state: CentralState, detail: Detail, central: Central) {
+    val item = detail.item
+    val teams = item.source == Source.Teams
+    val messages = remember(detail.messages, teams) {
+        if (teams) orderedMessages(detail.messages).asReversed() else detail.messages
+    }
+    val clock = rememberChatClock()
+    val history = rememberLazyListState()
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    fun closeSearch() {
+        query = ""
+        searching = false
+    }
+    BackHandler(searching) { closeSearch() }
+    // Keep the reader's anchor intact while navigating results in a separate viewport.
+    val list = if (searching) remember {
+        LazyListState(history.firstVisibleItemIndex, history.firstVisibleItemScrollOffset)
+    } else history
+
+    // Override key anchoring only if the reader was at the live edge before remeasurement.
+    if (teams) DisposableEffect(messages.firstOrNull()?.id) {
+        if (!history.canScrollBackward && !history.isScrollInProgress) history.requestScrollToItem(0)
+        onDispose { }
+    }
+    // Normalize author names and message bodies off the UI thread, once per history snapshot.
+    val index = if (searching) {
+        var search by remember(messages) { mutableStateOf<MessageSearch?>(null) }
+        LaunchedEffect(messages) {
+            search = withContext(Dispatchers.Default) { MessageSearch(messages) }
+        }
+        search
+    } else null
+    val matches = remember(index, query) { index?.matches(query).orEmpty() }
+    var selectedId by remember(query) { mutableStateOf<String?>(null) }
+    val selected = remember(matches, messages, selectedId) {
+        matches.indexOfFirst { messages[it].id == selectedId }.coerceAtLeast(0)
+    }
+    val target = matches.getOrNull(selected)
+    LaunchedEffect(target, target?.let { messages[it].id }) {
+        if (target != null) {
+            selectedId = messages[target].id
+            list.requestScrollToItem(target, -list.layoutInfo.viewportSize.height / 3)
+        }
+    }
+
+    val connected = state.connection == Connection.Connected
+    Column(Modifier.fillMaxSize()) {
+        if (searching) {
+            val focus = remember { FocusRequester() }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 12.dp, bottom = 6.dp)) {
+                ActionIcon(R.drawable.ic_back, stringResource(R.string.search_close), ::closeSearch)
+                SearchField(query, { query = it.take(240) }, stringResource(R.string.thread_search_label),
+                    Modifier.weight(1f).focusRequester(focus))
+            }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+        } else {
+            ThreadHeader(item, central::close) { searching = true }
+        }
+        HorizontalDivider()
+        detail.error?.let {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(it), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(central::retryHistory) { Text(stringResource(R.string.reconnect)) }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = teams,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = if (teams) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
+                if (!teams) item(key = "subject") {
+                    SelectionContainer {
+                        Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+                itemsIndexed(messages, key = { _, message -> "message:${message.id}" }) { i, message ->
+                    if (teams) {
+                        val motion = if (searching || i != 0) Modifier else Modifier.animateItem(
+                            fadeInSpec = tween(160, easing = CentralEase), placementSpec = null,
+                            fadeOutSpec = null)
+                        ChatBubble(message, messages.getOrNull(i + 1), messages.getOrNull(i - 1), i == target, clock, motion)
+                    } else {
+                        MailBody(message)
+                    }
+                }
+                if (detail.before != null) item(key = "older") {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(central::loadOlder, enabled = !detail.loading && connected) {
+                            Text(stringResource(if (detail.loading) R.string.thread_loading else R.string.thread_load_older))
+                        }
+                    }
+                }
+                if (messages.isEmpty() && detail.error == null) item(key = "empty") {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        if (detail.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        else Text(stringResource(R.string.thread_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (teams && !searching) JumpToLatest(history, Modifier.align(Alignment.BottomEnd).padding(12.dp))
+        }
+        if (searching && query.isNotBlank()) {
+            if (index == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else ResultBar(selected, matches.size) { selectedId = messages[matches[it]].id }
+        } else if (teams && !searching) {
+            ChatComposer(state, item, central)
+        }
+    }
+}
+
+@Composable
+private fun ThreadHeader(item: InboxItem, back: () -> Unit, search: () -> Unit) {
+    val teams = item.source == Source.Teams
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(end = 6.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+        ActionIcon(R.drawable.ic_back, stringResource(R.string.back), back)
+        if (teams) {
+            val initials = remember(item.title) {
+                val words = item.title.split(' ').mapNotNull { it.firstOrNull()?.takeIf(Char::isLetterOrDigit) }
+                listOfNotNull(words.firstOrNull(), words.lastOrNull()?.takeIf { words.size > 1 })
+                    .joinToString("").uppercase()
+            }
+            Box(Modifier.size(40.dp).background(Brush.linearGradient(listOf(colors.surfaceBright, colors.surface)), CircleShape),
+                contentAlignment = Alignment.Center) {
+                if (initials.isEmpty()) Glyph(R.drawable.ic_chat)
+                else Text(initials, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(if (teams) item.title else item.metadata.sender ?: item.source.title, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(listOfNotNull(item.source.title, item.metadata.folder ?: item.metadata.section)
+                .filterNot { it == item.title }.distinct().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        }
+        if (teams) ActionIcon(R.drawable.ic_search, stringResource(R.string.search_open), search)
+    }
+}
+
+@Composable
+private fun JumpToLatest(list: LazyListState, modifier: Modifier) {
+    val scope = rememberCoroutineScope()
+    val threshold = with(LocalDensity.current) { 64.dp.roundToPx() }
+    val away by remember(list, threshold) {
+        derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > threshold }
+    }
+    AnimatedVisibility(away, modifier, enter = fadeIn(tween(150)) + scaleIn(tween(180, easing = CentralEase), 0.94f),
+        exit = fadeOut(tween(100)) + scaleOut(tween(120, easing = CentralEase), 0.96f)) {
+        FilledTonalIconButton(onClick = {
+            scope.launch {
+                if (list.firstVisibleItemIndex > 8) list.scrollToItem(0) else list.animateScrollToItem(0)
+            }
+        }, colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = MaterialTheme.colorScheme.surfaceBright,
+            contentColor = MaterialTheme.colorScheme.onSurface)) {
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_down), stringResource(R.string.latest_messages))
+        }
+    }
+}
+
+@Composable
+private fun ResultBar(selected: Int, count: Int, select: (Int) -> Unit) {
+    HorizontalDivider()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (count == 0) stringResource(R.string.thread_no_search_results)
+            else stringResource(R.string.chat_matches, selected + 1, count),
+            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+        if (count > 1) {
+            IconButton({ select(selected + 1) }, enabled = selected < count - 1) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_down), stringResource(R.string.chat_earlier),
+                    Modifier.rotate(180f))
+            }
+            IconButton({ select(selected - 1) }, enabled = selected > 0) {
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_down), stringResource(R.string.chat_later))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MailBody(message: Message) {
+    Column {
+        val author = if (message.own) stringResource(R.string.thread_you) else message.author
+        val caption = listOf(author, formatTime(message.timestamp)).filter(String::isNotBlank).joinToString(" · ")
+        if (caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SelectionContainer {
+            Text(message.text, modifier = Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}

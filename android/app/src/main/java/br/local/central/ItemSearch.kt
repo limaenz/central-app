@@ -52,9 +52,27 @@ internal fun visibleInbox(items: List<InboxItem>, filters: InboxFilters, zone: Z
     }.sortedWith(if (filters.observed) compareByDescending<InboxItem> { it.observedAt }.then(recency) else recency).toList()
 }
 
-internal fun visibleTeamsMessages(messages: List<Message>, query: String): List<Message> {
-    val terms = searchTerms(query)
-    // Pages arrive oldest first. Stable sorting keeps the native order for ties.
-    return messages.filter { terms.matchFields(it.author, it.text) }
-        .sortedBy { it.timestamp.coerceAtLeast(0L) }
+// Sort once for a history snapshot. Equal timestamps retain the native order.
+internal fun orderedMessages(messages: List<Message>) = messages.sortedBy { it.timestamp.coerceAtLeast(0L) }
+
+// Construct only while searching. Indexes refer to the displayed order (newest first).
+internal class MessageSearch(messages: List<Message>) {
+    private val fields = messages.map { searchable(it.author) to searchable(it.text) }
+
+    fun matches(query: String): List<Int> {
+        val terms = searchTerms(query)
+        if (terms.isEmpty()) return emptyList()
+        return fields.indices.filter { index ->
+            val (author, text) = fields[index]
+            terms.all { it in author || it in text }
+        }
+    }
 }
+
+internal fun Message.day(zone: ZoneId) =
+    timestamp.takeIf { it > 0L }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+
+internal fun Message.follows(previous: Message?, zone: ZoneId): Boolean =
+    previous != null && previous.timestamp > 0L && timestamp - previous.timestamp in 0L..300_000L &&
+        own == previous.own && author == previous.author && (own || author.isNotBlank()) &&
+        day(zone) == previous.day(zone)

@@ -144,10 +144,18 @@
     <string name="inbox_native_preview">Prévias dos resultados</string>
     <string name="inbox_binding_changed">A conta no navegador mudou. Aguarde a atualização da lista.</string>
     <string name="inbox_observed_at">Visto pela Central %1$s</string>
-    <string name="inbox_refresh">Atualizar</string>
     <string name="inbox_refresh_all">Atualizar Teams e Outlook</string>
     <string name="inbox_refresh_source">Atualizar %1$s</string>
     <string name="inbox_refresh_success">Atualização concluída.</string>
     <string name="inbox_refresh_partial">Só uma das duas origens foi atualizada.</string>
     <string name="inbox_refresh_failed">Falha ao atualizar as origens selecionadas.</string>
+    <string name="latest_messages">Mensagens recentes</string>
+    <string name="connection_details">Detalhes da conexão</string>
+    <string name="chat_today">Hoje</string>
+    <string name="chat_yesterday">Ontem</string>
+    <string name="chat_earlier">Resultado anterior</string>
+    <string name="chat_later">Resultado seguinte</string>
+    <string name="chat_matches">%1$d de %2$d</string>
+    <string name="chat_other_pending">Há um envio aguardando confirmação em outra conversa.</string>
+    <string name="chat_length">%1$d / %2$d</string>
 </resources>

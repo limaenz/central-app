@@ -38,7 +38,14 @@ data class Detail(
     val loading: Boolean = true,
     @get:StringRes val error: Int? = null,
 )
-data class ReplyView(val itemId: String, val result: ReplyResult, @get:StringRes val message: Int? = null)
+data class ReplyView(
+    val itemId: String,
+    val result: ReplyResult,
+    @get:StringRes val message: Int? = null,
+    val draftEdited: Boolean = false,
+) {
+    val unresolved get() = result.delivery == Delivery.Pending || result.delivery == Delivery.Uncertain
+}
 
 data class CentralState(
     val pairing: Paired? = null,
@@ -63,6 +70,24 @@ data class CentralState(
     val reply: ReplyView? = null,
     val drafts: Map<String, String> = emptyMap(),
 )
+
+internal const val DraftLimit = 2_000
+
+internal fun CentralState.withDraft(id: String, text: String): CentralState {
+    val draft = text.take(DraftLimit).dropLastWhile { it.isHighSurrogate() }
+    if (draft == drafts[id].orEmpty()) return this
+    val next = if (draft.isEmpty()) drafts - id else drafts + (id to draft)
+    val edited = if (reply?.itemId == id && reply.unresolved) reply.copy(draftEdited = true) else reply
+    return copy(drafts = next, reply = edited)
+}
+
+internal fun CentralState.withReply(id: String, result: ReplyResult, @StringRes message: Int? = null): CentralState {
+    // A confirmation can arrive after another edit, even across reconnects.
+    val pending = reply?.takeIf { it.itemId == id && it.unresolved }
+    val clear = result.delivery == Delivery.Sent && pending?.draftEdited == false
+    return copy(sending = false, drafts = if (clear) drafts - id else drafts,
+        reply = ReplyView(id, result, message, pending?.draftEdited == true))
+}
 
 class CentralApp : Application() {
     lateinit var central: Central
@@ -212,12 +237,12 @@ class Central(private val app: Application) {
         app.getSystemService(NotificationManager::class.java).cancelAll()
         notificationItem = null
         val detail = current.detail?.copy(loading = false)
-        val unresolved = settings.pending?.let {
-            ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, null), R.string.reply_check_after_reconnect)
-        }
+        val paused = settings.pending?.let {
+            current.withReply(it.itemId, ReplyResult(Delivery.Uncertain, null), R.string.reply_check_after_reconnect)
+        } ?: current
         val message = if (tailscale) R.string.connection_vpn_paused else null
-        current = current.copy(connection = Connection.Paused, connectionMessage = message,
-            detail = detail, sending = false, reply = unresolved ?: current.reply,
+        current = paused.copy(connection = Connection.Paused, connectionMessage = message,
+            detail = detail, sending = false,
             refreshing = false, refreshMessage = null)
     }
 
@@ -435,7 +460,7 @@ class Central(private val app: Application) {
     }
 
     fun draft(item: InboxItem, text: String) {
-        current = current.copy(drafts = current.drafts + (item.id to text.take(2_000)))
+        current = current.withDraft(item.id, text)
     }
 
     fun sendReply(item: InboxItem) {
@@ -481,12 +506,10 @@ class Central(private val app: Application) {
 
     private fun applyReply(pending: StoredReply, result: ReplyResult, @StringRes message: Int? = null) {
         if (settings.pending != pending) return
-        var drafts = current.drafts
         if (result.delivery == Delivery.Sent || result.delivery == Delivery.Failed) {
             settings.pending = null
         }
-        if (result.delivery == Delivery.Sent) drafts = drafts - pending.itemId
-        current = current.copy(sending = false, drafts = drafts, reply = ReplyView(pending.itemId, result, message))
+        current = current.withReply(pending.itemId, result, message)
         if (result.delivery == Delivery.Sent) {
             current.detail?.item?.takeIf { it.id == pending.itemId }?.let { loadHistory(it, refresh = true) }
         }

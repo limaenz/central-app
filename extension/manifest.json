@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Central de Trabalho",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Conecta uma aba do Teams ou Outlook à central local.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "alarms", "nativeMessaging", "scripting", "storage"],

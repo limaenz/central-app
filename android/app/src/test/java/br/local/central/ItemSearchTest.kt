@@ -55,7 +55,7 @@ class ItemSearchTest {
             Message("unknown-second", "Bruno", "Final", 0L, false),
         )
         assertEquals(listOf("unknown-first", "unknown-second", "oldest", "newer-first", "newer-second"),
-            visibleTeamsMessages(messages, "").map(Message::id))
+            orderedMessages(messages).map(Message::id))
     }
 
     @Test
@@ -64,8 +64,9 @@ class ItemSearchTest {
             Message("first", "José", "Reunião confirmada", 100L, false),
             Message("second", "Júlia", "Reunião remarcada", 300L, false),
         )
-        assertEquals(listOf("first"), visibleTeamsMessages(messages, "JOSE reuniao").map(Message::id))
-        assertEquals(listOf("first", "second"), visibleTeamsMessages(messages, "reuniao").map(Message::id))
-        assertEquals(emptyList<Message>(), visibleTeamsMessages(messages, "viagem"))
+        val search = MessageSearch(messages)
+        assertEquals(listOf(0), search.matches("JOSE reuniao"))
+        assertEquals(listOf(0, 1), search.matches("reuniao"))
+        assertEquals(emptyList<Int>(), search.matches("viagem"))
     }
 }

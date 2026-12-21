@@ -3,12 +3,16 @@ package br.local.central
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -80,10 +84,11 @@ internal fun PairScreen(state: CentralState, central: Central) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Glyph(R.drawable.ic_status, Modifier.padding(top = 16.dp).size(56.dp))
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
         Text(stringResource(if (state.editingPairing) R.string.change_connection else R.string.connect_computer),
-            style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(tailscale, { selectMode(true) }, { Text("Tailscale") }, enabled = !state.pairingBusy)
             FilterChip(!tailscale, { selectMode(false) }, { Text(stringResource(R.string.local_network)) }, enabled = !state.pairingBusy)
         }
@@ -92,30 +97,32 @@ internal fun PairScreen(state: CentralState, central: Central) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(central::openTailscale, enabled = !state.pairingBusy) { Text(stringResource(R.string.pair_open_tailscale)) }
             if (cameraAvailable) {
-                OutlinedButton({
+                Button({
                     scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                         .setPrompt(context.getString(R.string.pair_scan_prompt)).setBeepEnabled(false).setOrientationLocked(false))
-                }, enabled = !state.pairingBusy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pair_scan)) }
+                }, enabled = !state.pairingBusy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.pair_scan)) }
             }
             OutlinedButton({
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 val value = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
                 importInvitation(value)
-            }, enabled = !state.pairingBusy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.pair_paste)) }
+            }, enabled = !state.pairingBusy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.pair_paste)) }
             if (!showFields) {
                 TextButton({ showFields = true }, enabled = !state.pairingBusy) { Text(stringResource(R.string.pair_manual)) }
             }
         }
-        if (!tailscale || showFields) {
-            OutlinedTextField(endpoint, { endpoint = it }, label = { Text(stringResource(R.string.pair_computer_address)) },
-                placeholder = { Text(if (tailscale) "https://computer.network.ts.net" else "https://computer.local") },
-                singleLine = true, enabled = !state.pairingBusy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.pair_code)) },
-                singleLine = true, enabled = !state.pairingBusy,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                modifier = Modifier.fillMaxWidth())
+        AnimatedVisibility(!tailscale || showFields) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(endpoint, { endpoint = it }, label = { Text(stringResource(R.string.pair_computer_address)) },
+                    placeholder = { Text(if (tailscale) "https://computer.network.ts.net" else "https://computer.local") },
+                    singleLine = true, enabled = !state.pairingBusy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(code, { code = it }, label = { Text(stringResource(R.string.pair_code)) },
+                    singleLine = true, enabled = !state.pairingBusy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth())
+            }
         }
         (state.pairingError ?: importError)?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
         if (!tailscale || showFields) {

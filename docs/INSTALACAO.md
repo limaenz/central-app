@@ -10,6 +10,10 @@ Para verificar todos os downloads numa pasta que contenha o APK, ambos os ZIPs e
 
 Abra o APK no telefone e siga a confirmação de instalação do Android. O APK da release e o APK de desenvolvimento são pacotes distintos. Para compilar a partir do código, siga o [guia de contribuição](../CONTRIBUTING.md).
 
+### Atualização de uma instalação existente
+
+Instale o novo APK oficial sobre o anterior, sem apagar os dados da Central. No Chromium, mantenha a pasta da extensão, substitua os arquivos pela versão nova e use **Recarregar**. Confira o ID e o vínculo das abas. Atualize o código da ponte, refaça o registro do host se o caminho mudou e reinicie o serviço. No Firefox, carregue a versão temporária novamente.
+
 ## 2. Prepare a extensão e a ponte
 
 1. Descompacte o ZIP da extensão em uma pasta permanente. No Chrome ou Chromium, abra `chrome://extensions`. No Edge, abra `edge://extensions`. Ative o modo do desenvolvedor, clique em **Carregar sem compactação** e selecione a pasta do `manifest.json`.
@@ -60,7 +64,9 @@ No app, escolha **Rede local**. Informe o endereço HTTPS com a porta 8787, se e
 
 - **Desconectar** pausa a consulta e os avisos no Android. Em modo Tailscale, a Central também solicita a desconexão do cliente oficial. Isso pode afetar outros apps que usam a mesma VPN. **Conectar** retoma a consulta e pode recuperar os avisos que a ponte registrou na janela de até 24 horas.
 - **Pausar extensão** interrompe observação, leitura e envio das abas na extensão. O computador precisa continuar com a ponte e as abas disponíveis para acompanhar atividade enquanto o Android está pausado.
-- Para pedir uma nova leitura das abas, toque em **Atualizar**. A ação consulta a origem selecionada ou ambas em **Todas**. Confira o horário da última sincronização de cada origem no cartão de conexão.
+- Toque na seta circular para atualizar a origem selecionada ou ambas em **Todos**. Expanda os detalhes da conexão para ver a última sincronização ou desconectar.
+- No Teams, toque na lupa para buscar por autor ou texto nas mensagens carregadas. Use **Carregar anteriores** para ampliar o histórico. A seta flutuante leva às mensagens recentes.
+- Ao enviar, aguarde a confirmação do Teams. Se a confirmação não chegar, confira a conversa antes de liberar outro envio. Editar o rascunho durante a espera preserva o novo texto.
 - A busca principal consulta itens sincronizados. Quando **Buscar na aba** estiver disponível, ela aciona a busca do site na aba vinculada e retorna os resultados que a extensão consegue verificar. A consulta vai para o serviço de origem e a lista de resultados fica separada dos avisos.
 - Abrir um chat ou um e-mail pode alterar seu estado de leitura conforme o serviço e a configuração. No Outlook, a Central limita suas ações à leitura e à busca.
 

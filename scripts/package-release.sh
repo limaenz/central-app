@@ -19,6 +19,8 @@ from pathlib import Path
 source = Path(sys.argv[1])
 tag = sys.argv[2]
 extension = json.loads((source / "extension/manifest.json").read_text(encoding="utf-8"))
+package = json.loads((source / "extension/package.json").read_text(encoding="utf-8"))
+lock = json.loads((source / "extension/package-lock.json").read_text(encoding="utf-8"))
 gradle = (source / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 names = re.findall(r'^\s*versionName\s*=\s*"([^"]+)"\s*$', gradle, flags=re.MULTILINE)
 codes = re.findall(r'^\s*versionCode\s*=\s*([1-9]\d*)\s*$', gradle, flags=re.MULTILINE)
@@ -26,9 +28,24 @@ version = extension.get("version")
 if (
     not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
     or names != [version] or len(codes) != 1 or (tag and tag != f"v{version}")
+    or any(meta.get("version") != version for meta in (package, lock, lock["packages"][""]))
 ):
     sys.exit("Versões incompatíveis entre Android, extensão e tag.")
 print(version, codes[0])
+PY
+}
+
+verify_notices() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+source, package, prefix = sys.argv[1:]
+with ZipFile(package) as archive:
+    for name in ("LICENSE", "NOTICE"):
+        if archive.read(prefix + name) != (Path(source) / name).read_bytes():
+            sys.exit(f"{name} divergente em {package}")
 PY
 }
 
@@ -57,6 +74,7 @@ with ZipFile(sys.argv[2], mode="x") as archive:
         member.external_attr = 0o100644 << 16
         archive.writestr(member, path.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
 PY
+    verify_notices "$source_dir" "$output/central-app-v$version-$browser.zip" ""
     rm -r -- "$build_dir"
 }
 
@@ -130,6 +148,7 @@ if ! printf '%s\n' "$signature" | grep -qx 'Number of signers: 1' ||
     fail 'O certificado do APK difere do certificado da distribuição publicada.'
 fi
 "$apk_tools/zipalign" -c -P 16 4 "$assets/$apk"
+verify_notices "$source" "$assets/$apk" "assets/legal/"
 apk_metadata=$("$apk_tools/aapt" dump badging "$assets/$apk")
 case "$apk_metadata" in
     "package: name='io.github.limaenz.centralapp' versionCode='$version_code' versionName='$version' "*) ;;
@@ -144,5 +163,9 @@ done
     sha256sum "$apk" "central-app-$tag-chromium.zip" "central-app-$tag-firefox.zip" > SHA256SUMS
     sha256sum -c SHA256SUMS
 )
+# Keep diagnostics outside dist so a wildcard upload cannot publish the R8 map.
+mapping_dir="$repo_dir/artifacts/mapping/$tag/$commit"
+mkdir -p "$mapping_dir"
+install -m 600 "$source/android/app/build/outputs/mapping/release/mapping.txt" "$mapping_dir/mapping.txt"
 mv -T -- "$assets" "$destination"
 printf 'Artefatos do commit %s em %s\n' "$commit" "$destination"

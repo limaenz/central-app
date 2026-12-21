@@ -1,5 +1,6 @@
 package br.local.central
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -146,7 +149,10 @@ private fun <T> FilterOptions(label: String, options: List<Pair<T, String>>, sel
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            TextButton({ open = true }) { Text(selectedLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            TextButton({ open = true }) {
+                Text(selectedLabel, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Glyph(R.drawable.ic_expand, Modifier.size(18.dp))
+            }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 260.dp)) {
                 options.forEach { (value, title) ->
                     DropdownMenuItem(text = { Text(title) }, onClick = { change(value); open = false })
@@ -178,9 +184,9 @@ internal fun NativeSearchDialog(
 
     AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.inbox_source_search)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.inbox_source_search_help))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     Source.entries.filter { it in sources || it == source }.forEach { option ->
                         FilterChip(source == option, { source = option; result = null; failed = false },
                             { Text(option.title) }, enabled = !loading && option in sources)
@@ -199,10 +205,14 @@ internal fun NativeSearchDialog(
                     if (found.items.isEmpty()) Text(stringResource(R.string.inbox_no_search_results))
                     LazyColumn(Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(found.items, key = { it.id }) { item ->
-                            Column {
-                                Text(item.title, fontWeight = FontWeight.SemiBold)
-                                item.metadata.sender?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                                if (item.preview.isNotBlank()) Text(item.preview, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(item.title, fontWeight = FontWeight.SemiBold)
+                                    item.metadata.sender?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                                    if (item.preview.isNotBlank()) Text(item.preview, maxLines = 4,
+                                        style = MaterialTheme.typography.bodyMedium, overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }

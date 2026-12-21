@@ -6,6 +6,19 @@ Central de Trabalho is a native Android inbox for the Teams Web and Outlook Web 
 
 Conversation and email lists are newest first. Teams chat history is oldest first and opens at the latest message.
 
+## [Downloads v0.3.0](https://github.com/limaenz/central-app/releases/tag/v0.3.0)
+
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.3.0/central-app-v0.3.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.3.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.3.0/SHA256SUMS)
+
+Search loaded messages by author or text. The arrows move between matches and keep the surrounding conversation visible. Closing search restores your reading position.
+
+<p>
+  <img src="docs/images/chat.png" alt="Teams conversation" width="260">
+  <img src="docs/images/chat-search.png" alt="Search within chat history" width="260">
+</p>
+
+_Conversation and search with sample messages._
+
 ## Set up a connection
 
 1. Download the signed APK and extension ZIP from [GitHub Releases](https://github.com/limaenz/central-app/releases/latest). Use the bridge source from the same tag. Install the APK directly on Android 8 or later.
@@ -17,6 +30,6 @@ Conversation and email lists are newest first. Teams chat history is oldest firs
 
 The extension works with the web interfaces and uses Native Messaging to send visible metadata to the local Python bridge. The Android app connects over HTTPS and can search and filter synchronized items. Teams and Outlook source search can run while the browser window is in the background. Teams search shows message previews. Availability depends on verified search controls and results. Opening an item may change its read status in the original service. The available history and metadata depend on what each tab renders.
 
-This is preview software. Chromium integration tests run against generated pages, with separate coverage for Windows components. Check the [compatibility notes](README.md#compatibilidade-da-prévia) and the release notes for browser and device verification.
+Chromium integration tests run against generated pages, with separate coverage for Windows components. Check the [compatibility notes](README.md#compatibilidade) and the release notes for browser and device verification.
 
 [Contributing](CONTRIBUTING.md) · [Security and privacy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Apache License 2.0](LICENSE)
