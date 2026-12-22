@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from .protocol import (
-    SOURCE_STATES, InvalidMessage, field, history_result, item_source, native_search_result, read_frame,
+    SOURCE_STATES, InvalidMessage, field, history_result, item_source, jpeg_field, native_search_result, read_frame,
     snapshot_context, snapshot_items, write_frame,
 )
 from .state import now_ms
@@ -226,7 +226,7 @@ class BrowserRouter:
                 if not endpoint.can_search(status):
                     raise BrowserError("A busca nesta origem está indisponível.")
             elif action == "refresh":
-                if not endpoint.peer or not binding or status not in ("ready", "frozen", "stale", "unavailable"):
+                if not endpoint.peer or not binding or status not in ("ready", "frozen", "stale", "unavailable", "discarded"):
                     raise BrowserError("A aba vinculada está indisponível para atualização.")
             elif not endpoint.peer or status != "ready":
                 raise BrowserError("A extensão ou a aba selecionada está indisponível.")
@@ -251,12 +251,22 @@ class BrowserRouter:
         finally:
             activity.release()
 
-    def history(self, item_id, before, binding=None):
+    def history(self, item_id, before, binding=None, probe=None):
         extras = {"before": before} if before is not None else {}
+        if probe is not None:
+            extras["probe"] = probe
         response = self.command(item_source(item_id), "history", binding=binding, id=item_id, **extras)
         if response.get("ok") is True:
             return history_result(response.get("result"))
         raise BrowserError("O navegador não conseguiu abrir este item.")
+
+    def image(self, item_id, binding, message_id, index, edge):
+        response = self.command("teams", "image", binding=binding, id=item_id,
+                                messageId=message_id, index=index, edge=edge)
+        result = response.get("result")
+        if response.get("ok") is True and isinstance(result, dict):
+            return {"image": jpeg_field(result.get("image"), 480000)}
+        raise BrowserError("A imagem não está disponível nesta conversa.")
 
     def search(self, source, query, binding=None):
         response = self.command(source, "search", binding=binding, query=query)
@@ -264,10 +274,10 @@ class BrowserRouter:
             return native_search_result(source, response.get("result"))
         raise BrowserError("O navegador não conseguiu pesquisar nesta origem.")
 
-    def refresh(self, bindings):
+    def refresh(self, bindings, automatic=False):
         def refresh_source(source, binding):
             try:
-                result = self.command(source, "refresh", binding=binding)
+                result = self.command(source, "refresh", binding=binding, automatic=automatic)
                 return {"ok": result.get("ok") is True}
             except BrowserError:
                 return {"ok": False}

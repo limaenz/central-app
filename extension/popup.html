@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,16 +9,16 @@
   <body>
     <main>
       <h1><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M21 5L18 8A7 7 0 1 0 18 16L21 19A11 11 0 1 1 21 5Z M10 10H21V14H14L10 17Z"/></svg>Central de Trabalho</h1>
-      <p id="connection" role="status">Verificando conexão…</p>
+      <p id="connection" role="status">…</p>
       <ul>
         <li><span>Teams</span><span id="teams">—</span></li>
         <li><span>Outlook</span><span id="outlook">—</span></li>
       </ul>
-      <button id="select" type="button" disabled>Usar esta aba</button>
-      <button id="enabled" type="button" disabled>Pausar extensão</button>
+      <button id="select" type="button" disabled hidden></button>
+      <button id="enabled" type="button" disabled hidden></button>
       <p id="notice" role="alert" hidden></p>
       <details>
-        <summary>Identificação para instalação</summary>
+        <summary id="install"></summary>
         <code id="id"></code>
       </details>
     </main>

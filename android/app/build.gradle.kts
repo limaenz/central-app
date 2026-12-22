@@ -16,11 +16,12 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.limaenz.centralapp"
+        // A fork sets its own id with -Pcentral.applicationId=org.example.central
+        applicationId = providers.gradleProperty("central.applicationId").getOrElse("io.github.limaenz.centralapp")
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
     }
 
     buildTypes {
@@ -30,6 +31,7 @@ android {
         }
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
         // Local performance checks use the development pairing, never the production app.
@@ -43,6 +45,10 @@ android {
     }
 
     sourceSets.getByName("main").assets.srcDir(licensedAssets)
+
+    // Libraries bring dozens of languages. The app speaks three.
+    androidResources { localeFilters += listOf("en", "pt", "es") }
+    packaging.resources.excludes += listOf("META-INF/androidx/**", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
 
     buildFeatures { compose = true }
     compileOptions {
@@ -60,6 +66,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

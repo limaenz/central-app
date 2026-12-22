@@ -42,16 +42,28 @@ def view(row):
     }
 
 
+def moment(item):
+    """Milliseconds since 1970. A civil time comes from the browser on this computer, so it uses the local zone."""
+    if item["timestamp"]:
+        return item["timestamp"]
+    civil = item["metadata"].get("civilTime")
+    if not civil:
+        return None
+    local = datetime.fromisoformat(civil)
+    try:
+        return int(local.timestamp() * 1000)
+    except (OverflowError, ValueError, OSError):
+        return int((local.replace(tzinfo=timezone.utc) - EPOCH).total_seconds() * 1000)
+
+
 def sort_key(item, sorting="recent"):
+    """Newest first across sources and folders. Items without a known time come last."""
     if sorting == "observed":
         return 0, "", -item["observedAt"], item["id"]
-    if item["timestamp"]:
-        return 0, "", -item["timestamp"], item["id"]
-    civil = item["metadata"].get("civilTime")
-    if civil:
-        folder = item["metadata"].get("folder") or item["context"] or ""
-        return 1, f"{item['source']}:{folder}", -int(re.sub(r"\D", "", civil)), item["id"]
-    return 2, "", -item["observedAt"], item["id"]
+    when = moment(item)
+    if when is None:
+        return 1, "", -item["observedAt"], item["id"]
+    return 0, "", -when, item["id"]
 
 
 def parse_date(value, name):

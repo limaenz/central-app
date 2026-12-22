@@ -1,3 +1,4 @@
+import base64
 import json
 import re
 import struct
@@ -182,6 +183,18 @@ def native_search_result(source, value):
     }
 
 
+def jpeg_field(value, limit):
+    field(value, "image", limit)
+    if value:
+        try:
+            jpeg = base64.b64decode(value, validate=True)
+        except ValueError as exc:
+            raise InvalidMessage("Imagem inválida.") from exc
+        if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
+            raise InvalidMessage("Imagem inválida.")
+    return value
+
+
 def history_result(value):
     if not isinstance(value, dict):
         raise InvalidMessage("Histórico inválido.")
@@ -190,6 +203,7 @@ def history_result(value):
         raise InvalidMessage("Histórico inválido.")
     clean = []
     seen = set()
+    remaining = 240000
     for entry in messages:
         if not isinstance(entry, dict) or type(entry.get("own")) is not bool:
             raise InvalidMessage("Mensagem inválida.")
@@ -204,4 +218,22 @@ def history_result(value):
             "timestamp": timestamp(entry.get("timestamp")),
             "own": entry["own"],
         })
-    return {"messages": clean, "before": field(value.get("before"), "before", 3000, optional=True)}
+        if "images" in entry:
+            images = entry["images"]
+            if not isinstance(images, list) or len(images) > 4:
+                raise InvalidMessage("Imagens inválidas.")
+            for image in images:
+                # Empty slots preserve image-only messages when pixels are unavailable.
+                jpeg_field(image, min(64000, remaining))
+                remaining -= len(image)
+            if entry.get("inlineOnly") is True:
+                clean[-1].update(images=images, inlineOnly=True)
+                if entry.get("expandable") is True:
+                    clean[-1]["expandable"] = True
+            elif not re.search(r"(?:https?://|www\.)\S+", clean[-1]["text"], re.IGNORECASE):
+                # Older adapters cannot distinguish sent photos from link artwork.
+                clean[-1]["images"] = images
+    result = {"messages": clean, "before": field(value.get("before"), "before", 3000, optional=True)}
+    if value.get("monitored") is True:
+        result["monitored"] = True
+    return result

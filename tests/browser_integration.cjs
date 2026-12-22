@@ -232,6 +232,42 @@ async function main() {
     assert.deepEqual(await popup.evaluate(() => globalThis.tabChanges), []);
     assert(older.data.messages.length > 0);
     assert(older.data.messages.some((message) => !first.data.messages.find((previous) => previous.id === message.id)));
+    const check = await call("/v1/history", { id: chat.id, binding: chat.binding, probe: first.data.messages.at(-1).id });
+    assert.equal(check.data.monitored, true);
+    assert.deepEqual(check.data.messages, []);
+    await teams.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1800;
+      canvas.height = 900;
+      const image = canvas.toDataURL();
+      document.querySelector('[role="log"]').insertAdjacentHTML("beforeend",
+        `<div data-tid="chat-pane-message" data-mid="new-photo"><img src="${image}"></div>`);
+    });
+    await teams.evaluate(() => {
+      const viewport = document.querySelector("[role=log]");
+      viewport.scrollTop = viewport.scrollHeight;
+    });
+    const photo = await call("/v1/history", { id: chat.id, binding: chat.binding, probe: first.data.messages.at(-1).id });
+    assert.equal(photo.status, 200, JSON.stringify(photo.data));
+    console.log("History bytes (unchanged / with photo)", JSON.stringify(check.data).length, JSON.stringify(photo.data).length);
+    assert.equal(photo.data.messages.at(-1).id, "new-photo");
+    assert.match(photo.data.messages.at(-1).images[0], /^\/9j\//);
+    assert.equal(photo.data.messages.at(-1).expandable, true);
+    const details = { id: chat.id, binding: chat.binding, messageId: "new-photo", index: 0, edge: 1440 };
+    const full = await call("/v1/image", details);
+    assert.equal(full.status, 200);
+    assert(full.data.image.length <= 480000);
+    assert.deepEqual(await teams.evaluate(async data => {
+      const img = new Image();
+      img.src = "data:image/jpeg;base64," + data;
+      await img.decode();
+      return [img.naturalWidth, img.naturalHeight];
+    }, full.data.image), [1440, 720]);
+    assert.equal((await call("/v1/image", { ...details, binding: mail.binding })).status, 409);
+    assert.equal((await call("/v1/image", { ...details, edge: 2049 })).status, 400);
+    assert.equal((await call("/v1/image", { ...details, index: 4 })).status, 400);
+    assert.equal((await call("/v1/image", { ...details, id: otherChat.id })).data.image, "");
+    assert.deepEqual(await popup.evaluate(() => globalThis.tabChanges), []);
     const email = await call("/v1/history", { id: mail.id, binding: mail.binding });
     assert.equal(email.status, 200);
     assert.match(email.data.messages[0].text, /Texto fictício/);

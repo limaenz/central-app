@@ -21,6 +21,27 @@ class ItemSearchTest {
     }
 
     @Test
+    fun `chats and emails share one timeline whatever the source or folder`() {
+        val zone = ZoneId.of("America/Sao_Paulo")
+        fun chat(id: String, time: String) = InboxItem(id, Source.Teams, id, "",
+            LocalDateTime.parse(time).atZone(zone).toInstant().toEpochMilli(), binding = "b")
+        fun mail(id: String, time: String?, folder: String) = InboxItem(id, Source.Outlook, id, "", 0L, folder, 9_000_000_000_000L,
+            ItemMetadata(folder = folder, civilTime = time?.let(LocalDateTime::parse)))
+        val items = listOf(chat("chat-old", "2026-12-21T10:00"), mail("undated", null, "Inbox"),
+            mail("mail-noon", "2026-12-22T12:00", "Archive"), chat("chat-new", "2026-12-22T15:25"),
+            mail("mail-new", "2026-12-22T15:01", "Inbox"), chat("chat-noon", "2026-12-22T12:10"))
+        val expected = listOf("chat-new", "mail-new", "chat-noon", "mail-noon", "chat-old", "undated")
+        assertEquals(expected, visibleInbox(items, InboxFilters(), zone).map(InboxItem::id))
+    }
+
+    @Test
+    fun `saved chats enter the timeline instead of the end`() {
+        fun chat(id: String, time: Long) = InboxItem(id, Source.Teams, id, "", time, binding = "b")
+        assertEquals(listOf("a", "saved", "c"), listOf(chat("a", 30), chat("c", 10)).withSavedChats(listOf(chat("saved", 20)), "b")
+            .map(InboxItem::id))
+    }
+
+    @Test
     fun `inbox search combines source and terms from title and preview`() {
         val items = listOf(
             InboxItem("teams", Source.Teams, "Equipe de São Paulo", "Próxima reunião", 100L),
@@ -46,7 +67,7 @@ class ItemSearchTest {
     }
 
     @Test
-    fun `history orders oldest first and keeps native ordering among tied dates`() {
+    fun `history preserves native positions when some timestamps are missing`() {
         val messages = listOf(
             Message("oldest", "Ana", "Reunião inaugural", 100L, false),
             Message("unknown-first", "Bruno", "Prévia", 0L, false),
@@ -54,7 +75,7 @@ class ItemSearchTest {
             Message("newer-second", "Bruno", "Recado", 200L, false),
             Message("unknown-second", "Bruno", "Final", 0L, false),
         )
-        assertEquals(listOf("unknown-first", "unknown-second", "oldest", "newer-first", "newer-second"),
+        assertEquals(listOf("oldest", "unknown-first", "newer-first", "newer-second", "unknown-second"),
             orderedMessages(messages).map(Message::id))
     }
 

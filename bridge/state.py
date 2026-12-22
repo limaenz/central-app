@@ -172,11 +172,21 @@ class State:
                     legacy=mode is None and binding is None, baseline=baseline,
                     allow_explicit_arrival=mode == "monitor" and arrival_allowed and not binding_changed,
                 )
+            if source == "teams":
+                self._keep_list_order([item["id"] for item in items], now)
             # An empty filtered tab is still a valid initial snapshot.
             self.db.execute("INSERT OR IGNORE INTO settings VALUES (?, '1')", (source,))
             self._save_setting(f"snapshot:{source}", str(now))
             self._prune(now)
             return now
+
+    def _keep_list_order(self, ids, now):
+        """Teams lists recent chats first but may hide their time. Those chats keep the order of its list."""
+        marks = ",".join("?" * len(ids))
+        observed = dict(self.db.execute(f"SELECT id,observed FROM items WHERE timestamp=0 AND id IN ({marks})", ids))
+        order = [key for key in ids if key in observed]
+        if any(observed[above] <= observed[below] for above, below in zip(order, order[1:])):
+            self.db.executemany("UPDATE items SET observed=? WHERE id=?", [(now - index, key) for index, key in enumerate(order)])
 
     def _record_item(self, source, item, now, context, *, legacy, baseline, allow_explicit_arrival):
         previous = self.db.execute("SELECT * FROM items WHERE id=?", (item["id"],)).fetchone()

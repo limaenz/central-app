@@ -66,6 +66,32 @@ class BridgeTest {
         }
     }
 
+    @Test fun passiveChecksCarryTheTailAndPreservePhotoSlots() = fixture({ request ->
+        val body = JSONObject(request.body.readUtf8())
+        check(request.path == "/v1/history" && body.getString("probe") == "last" &&
+            body.getString("binding") == "bound" && !body.has("before"))
+        MockResponse().setBody("""{"messages":[{"id":"new","text":"","images":["/9j/test",""]}],"monitored":true}""")
+    }) { url ->
+        runBlocking {
+            val page = Bridge(Endpoint.parse(url, false), "token").history("chat", null, "bound", probe = "last")
+            assertTrue(page.monitored)
+            assertEquals(listOf("/9j/test", ""), page.messages.single().images)
+        }
+    }
+
+    @Test fun imageDetailsAreScopedToOneChatMessageAndDeviceSize() = fixture({ request ->
+        val body = JSONObject(request.body.readUtf8())
+        check(request.path == "/v1/image" && request.method == "POST")
+        check(body.getString("binding") == "b" && body.getString("id") == "chat")
+        check(body.getString("messageId") == "photo" && body.getInt("index") == 1 && body.getInt("edge") == 1536)
+        MockResponse().setBody("""{"image":"/9j//9k="}""")
+    }) { url ->
+        runBlocking {
+            val api = Bridge(Endpoint.parse(url, false), "token")
+            assertEquals("/9j//9k=", api.image("chat", "b", "photo", 1, 1536))
+        }
+    }
+
     @Test fun pairingRejectsATokenThatCannotOpenTheInbox() = fixture({ request ->
         when (request.path) {
             "/v1/pair" -> MockResponse().setBody("""{"token":"unverified-token"}""")

@@ -363,7 +363,7 @@ test("Outlook captures separate list fields and announces only a confirmed newer
         row.setAttribute("aria-label", "Pessoa Teste, Assunto Teste, Prévia Teste");
         row.innerHTML = `<span aria-hidden="true">PT</span><div><span title="Pessoa Teste">Pessoa Teste</span></div>
           <div><span>Assunto Teste</span></div><span title="${date}">09:05</span><div><span>Prévia Teste</span></div>
-          <button aria-label="${readAction}"></button>`;
+          <button aria-label="${readAction}"></button><i title="Contém anexos"></i>`;
         if (first) list.prepend(row);
         else list.append(row);
       };
@@ -380,7 +380,7 @@ test("Outlook captures separate list fields and announces only a confirmed newer
     assert.equal(baseline.items[0].preview, "Prévia Teste");
     assert.equal(baseline.items[0].timestamp, 0);
     assert.deepEqual(baseline.items[0].metadata, {
-      folder: "Caixa de Entrada", sender: "Pessoa Teste", civilTime: "2026-12-21T09:05", timeMeaning: "mail_received", readState: "read"
+      folder: "Caixa de Entrada", sender: "Pessoa Teste", civilTime: "2026-12-21T09:05", timeMeaning: "mail_received", readState: "read", hasAttachment: true
     });
     await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio03", "Seg, 07/12/2026 09:05", "Marcar como lido", false));
     assert.equal((await publish()).items.some(item => item.arrival), false);
@@ -402,7 +402,7 @@ test("Outlook captures separate list fields and announces only a confirmed newer
       globalThis.syntheticRow("AAMkAGFicticio06", "Seg, 21/12/2026 08:05", "Marcar como lido");
     });
     assert.equal((await publish()).items.some(item => item.arrival), false);
-    await tab.evaluate(() => document.querySelector("#mailListFilterMenu").setAttribute("aria-label", "Filtrar"));
+    await tab.evaluate(() => document.querySelector("#mailListFilterMenu").setAttribute("aria-label", "Filter"));
     assert.equal((await publish()).mode, "baseline");
     await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio07", "Seg, 21/12/2026 10:55", "Marcar como lido"));
     assert.equal((await publish()).items.some(item => item.arrival), false);
@@ -765,5 +765,93 @@ test("live Teams updates the same chat during continuous mutations without a tim
     assert.equal(row.eventKey, "message:m2");
     assert.equal(row.timestamp, 0);
     assert.equal(row.arrival, undefined);
+  });
+});
+
+test("history reaches the virtualized tail and keeps image-only, mixed and unavailable images", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      const viewport = document.querySelector('[role="log"]');
+      viewport.scrollTop = 40;
+      const canvas = document.createElement("canvas");
+      canvas.width = 900;
+      const src = canvas.toDataURL();
+      viewport.addEventListener("scroll", () => {
+        if (viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 3 || viewport.dataset.tail) return;
+        viewport.dataset.tail = "1";
+        setTimeout(() => {
+          viewport.insertAdjacentHTML("beforeend", `
+            <div data-tid="chat-pane-message" data-mid="mixed"><p>recente</p><img src="${src}"><img class="emoji" src="${src}"></div>
+            <div data-tid="chat-pane-message" data-mid="blocked"><img src="data:,broken"></div>
+            <div data-tid="chat-pane-message" data-mid="latest"><img src="${src}"></div>`);
+        }, 40);
+      });
+      document.hasFocus = () => false;
+    });
+    const response = await command(tab, teamId, "history");
+    assert.equal(response.ok, true);
+    const last = response.result.messages.slice(-3);
+    assert.deepEqual(last.map(m => m.id), ["mixed", "blocked", "latest"]);
+    assert.equal(last[0].text, "recente");
+    assert.equal(last[0].images.length, 1);
+    assert.deepEqual(last[1].images, [""]);
+    assert.equal(last[2].text, "");
+    assert.match(last[2].images[0], /^\/9j\//);
+    assert(!JSON.stringify(response).includes("data:"));
+  });
+});
+
+test("a passive check catches late pixels without switching chats or resending unchanged images", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      const viewport = document.querySelector('[role="log"]');
+      viewport.insertAdjacentHTML("beforeend",
+        '<div data-tid="chat-pane-message" data-mid="late"><span data-message-content>Texto</span></div>');
+      viewport.scrollTop = viewport.scrollHeight;
+    });
+    const first = await command(tab, teamId, "history");
+    assert.equal(first.result.messages.at(-1).text, "Texto");
+    const wrong = await command(tab, secondTeamId, "history", { probe: "late" });
+    assert.equal(wrong.ok, false);
+    assert.equal(await tab.locator("main").getAttribute("data-conversation-id"), "19:piloto01@thread.v2");
+    await tab.evaluate(async () => {
+      const img = new Image();
+      img.src = document.createElement("canvas").toDataURL();
+      await img.decode();
+      document.querySelector('[data-mid="late"]').append(img);
+      const viewport = document.querySelector('[role="log"]');
+      viewport.scrollTop = viewport.scrollHeight;
+    });
+    const next = await command(tab, teamId, "history", { probe: "late" });
+    assert.match(next.result.messages.at(-1).images[0], /^\/9j\//);
+    assert.deepEqual((await command(tab, teamId, "history", { probe: "late" })).result.messages, []);
+  });
+});
+
+test("Teams excludes unfurled artwork before encoding while retaining a pasted photo with a URL", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(() => {
+      const view = document.querySelector('[role="log"]');
+      const src = document.createElement("canvas").toDataURL();
+      view.insertAdjacentHTML("beforeend", `
+        <div data-tid="chat-pane-message" data-mid="link"><a href="https://example.org/">https://example.org/</a><img src="${src}"></div>
+        <div data-tid="chat-pane-message" data-mid="card">Título<div data-tid="link-preview"><img src="${src}"></div></div>
+        <div data-tid="chat-pane-message" data-mid="photo"><a href="https://example.org/">https://example.org/</a>
+          <div data-tid="inline-image"><img src="${src}"></div>
+          <div data-tid="url-unfurl"><img src="${src}"></div>
+        </div>`);
+      view.scrollTop = view.scrollHeight;
+    });
+    const response = await command(tab, teamId, "history");
+    const [link, card, photo] = response.result.messages.slice(-3);
+    assert.equal(link.text, "https://example.org/");
+    assert.equal(link.images, undefined);
+    assert.equal(card.images, undefined);
+    assert.equal(photo.inlineOnly, true);
+    assert.equal(photo.images.length, 1);
+    assert.match(photo.images[0], /^\/9j\//);
   });
 });

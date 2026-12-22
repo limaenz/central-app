@@ -108,6 +108,15 @@ commit=$(git rev-parse --verify "$tag_ref^{commit}")
 : "${CENTRAL_SIGNING_KEYSTORE:?Informe o arquivo da chave de assinatura}"
 : "${CENTRAL_SIGNING_PASSFILE:?Informe o arquivo protegido com a senha da chave}"
 
+official_id=io.github.limaenz.centralapp
+application_id=${CENTRAL_APPLICATION_ID:-$official_id}
+# Android only updates an app signed with the same certificate.
+if [ "$application_id" = "$official_id" ]; then
+    expected_certificate=8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed
+else
+    expected_certificate=${CENTRAL_SIGNING_CERTIFICATE:-}
+fi
+
 apk_tools="$CENTRAL_ANDROID_SDK/build-tools/36.0.0"
 destination="$repo_dir/dist/$tag"
 [ ! -e "$destination" ] || fail "Diretório de saída já existe: $destination"
@@ -131,7 +140,8 @@ if [ -n "$previous_tag" ]; then
 fi
 (
     cd "$source/android"
-    ANDROID_HOME="$CENTRAL_ANDROID_SDK" ANDROID_SDK_ROOT="$CENTRAL_ANDROID_SDK" ./gradlew --no-daemon :app:assembleRelease
+    ANDROID_HOME="$CENTRAL_ANDROID_SDK" ANDROID_SDK_ROOT="$CENTRAL_ANDROID_SDK" ./gradlew --no-daemon \
+        "-Pcentral.applicationId=$application_id" :app:assembleRelease
 )
 unsigned="$source/android/app/build/outputs/apk/release/app-release-unsigned.apk"
 aligned="$staging/aligned.apk"
@@ -142,16 +152,17 @@ apk="central-app-$tag.apk"
     --ks-pass "file:$CENTRAL_SIGNING_PASSFILE" --v4-signing-enabled false --out "$assets/$apk" "$aligned"
 signature=$("$apk_tools/apksigner" verify --verbose --print-certs "$assets/$apk")
 certificate=$(printf '%s\n' "$signature" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-expected_certificate=8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed
 if ! printf '%s\n' "$signature" | grep -qx 'Number of signers: 1' ||
-    [ "$certificate" != "$expected_certificate" ]; then
-    fail 'O certificado do APK difere do certificado da distribuição publicada.'
+    [ "$certificate" != "${expected_certificate:-$certificate}" ]; then
+    fail 'O certificado do APK difere do certificado esperado para este aplicativo.'
 fi
+[ -n "$expected_certificate" ] ||
+    printf 'Guarde CENTRAL_SIGNING_CERTIFICATE=%s para conferir as próximas versões.\n' "$certificate"
 "$apk_tools/zipalign" -c -P 16 4 "$assets/$apk"
 verify_notices "$source" "$assets/$apk" "assets/legal/"
 apk_metadata=$("$apk_tools/aapt" dump badging "$assets/$apk")
 case "$apk_metadata" in
-    "package: name='io.github.limaenz.centralapp' versionCode='$version_code' versionName='$version' "*) ;;
+    "package: name='$application_id' versionCode='$version_code' versionName='$version' "*) ;;
     *) fail 'O identificador ou a versão do APK diverge da configuração Android.' ;;
 esac
 

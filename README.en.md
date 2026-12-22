@@ -6,11 +6,15 @@ Central de Trabalho is a native Android inbox for the Teams Web and Outlook Web 
 
 Android keeps an encrypted copy of the Teams list and previously loaded messages. Reopen the app to read and search saved conversations offline, even when the computer is off. Local storage is capped at 5 MiB. New messages and replies still require a connected session.
 
+The optional **Code** tab is a native T3 Code client for the agents of a server you choose. The phone connects straight to that server over HTTPS, without the bridge or the browser. Follow runs live, send messages, approve commands and answer questions.
+
+The app opens turned off. One button connects everything, and both connecting and sending a Teams message ask for your biometrics or PIN. Pick the services you use in **Settings**. A hidden service leaves the app and its alerts. No server, account or credential ships in the code. The [configuration reference](docs/INSTALACAO.md#configuração) (in Portuguese) covers the bridge, browser, network and builds under your own app ID.
+
 Conversation and email lists are newest first. Teams chat history is oldest first and opens at the latest message.
 
-## [Downloads v0.4.0](https://github.com/limaenz/central-app/releases/tag/v0.4.0)
+## [Downloads v0.5.0](https://github.com/limaenz/central-app/releases/tag/v0.5.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.4.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.4.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.5.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.5.0/SHA256SUMS)
 
 Search loaded messages by author or text. The arrows move between matches and keep the surrounding conversation visible. Closing search restores your reading position.
 

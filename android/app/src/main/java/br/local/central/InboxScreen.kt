@@ -1,7 +1,14 @@
 package br.local.central
 
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.activity.compose.LocalActivity
+import android.app.NotificationManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -10,28 +17,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,20 +55,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun InboxScreen(
     state: CentralState,
@@ -67,6 +84,7 @@ internal fun InboxScreen(
     list: LazyListState,
     updateFilters: (InboxFilters) -> Unit,
     hidden: Boolean,
+    power: () -> Unit,
 ) = key(state.pairing, state.bindingRevision) {
     var showSettings by rememberSaveable(hidden) { mutableStateOf(false) }
     var showFilters by rememberSaveable(hidden) { mutableStateOf(false) }
@@ -75,34 +93,40 @@ internal fun InboxScreen(
         state.pairing?.takeIf { state.connection == Connection.Connected }?.let { Bridge(it.endpoint, it.token) }
     }
     val remote = bridge?.takeIf { "items" in state.capabilities }
-    val nativeSources = remember(state.connection, state.capabilities, state.sourceDetails, state.sources, state.bindings) {
+    val nativeSources = remember(state.connection, state.capabilities, state.sourceDetails, state.sources, state.bindings, state.hiddenServices) {
         state.availableNativeSearchSources()
     }
-    var page by remember(filters, remote) { mutableStateOf<FilterPage?>(null) }
-    var loading by remember(filters, remote) { mutableStateOf(remote != null) }
-    var failed by remember(filters, remote) { mutableStateOf(false) }
-    var retry by remember(filters, remote) { mutableIntStateOf(0) }
+    // With one service in use, every query and refresh is about that service.
+    val scoped = remember(filters, state.hiddenServices) {
+        filters.copy(source = filters.source ?: state.services.singleOrNull())
+    }
+    var page by remember(scoped, remote) { mutableStateOf<FilterPage?>(null) }
+    var loading by remember(scoped, remote) { mutableStateOf(remote != null) }
+    var failed by remember(scoped, remote) { mutableStateOf(false) }
+    var retry by remember(scoped, remote) { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
-    val localFacets = remember(state.items) { InboxFacets.collect(state.items) }
+    val localFacets = remember(state.items, state.hiddenServices) {
+        InboxFacets.collect(state.items.filter { it.source in state.services })
+    }
     val facets = page?.facets ?: localFacets
-    val visible = remember(page, state.items, state.bindings, state.sources, filters) {
+    val visible = remember(page, state.items, state.bindings, state.sources, scoped) {
         val result = page
-        if (result == null) visibleInbox(state.items, filters) else {
+        if (result == null) visibleInbox(state.items, scoped) else {
             val rows = result.items.filter { item ->
                 item.binding == state.bindings[item.source] && state.sources[item.source] != "signed_out"
             }
             if (result.next != null) rows else rows.withSavedChats(
-                visibleInbox(state.items, filters), state.bindings[Source.Teams])
+                visibleInbox(state.items, scoped), state.bindings[Source.Teams])
         }
     }
 
-    LaunchedEffect(filters, remote, retry, state.items, state.refreshRevision) {
+    LaunchedEffect(scoped, remote, retry, state.items, state.refreshRevision) {
         if (remote == null) return@LaunchedEffect
         loading = true
         failed = false
         if (filters.query.isNotEmpty()) delay(250)
         try {
-            page = remote.items(filters)
+            page = remote.items(scoped)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -111,71 +135,104 @@ internal fun InboxScreen(
             loading = false
         }
     }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    // The keyboard comes up for a tap, not when the tab returns with the search still open.
+    var askFocus by remember { mutableStateOf(false) }
+    val searchOpen = searching || filters.query.isNotEmpty()
+    fun closeSearch() {
+        searching = false
+        updateFilters(filters.copy(query = ""))
+    }
+    BackHandler(searchOpen && !hidden, ::closeSearch)
+    val colors = MaterialTheme.colorScheme
+    val clock = rememberShortClock()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 22.dp, top = 15.dp, end = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Glyph(R.drawable.ic_status, Modifier.padding(end = 10.dp).size(28.dp))
-            Text(stringResource(R.string.app_name), Modifier.weight(1f),
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            if ("refresh" in state.capabilities) {
-                val refreshDescription = filters.source?.let { stringResource(R.string.inbox_refresh_source, it.title) }
-                    ?: stringResource(R.string.inbox_refresh_all)
-                IconButton({ central.refreshSources(filters.source) },
-                    modifier = Modifier.semantics { contentDescription = refreshDescription },
-                    enabled = bridge != null && !state.refreshing) {
-                    Crossfade(state.refreshing, animationSpec = tween(140, easing = CentralEase)) { busy ->
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Glyph(R.drawable.ic_refresh)
-                    }
+            val status = connectionLabel(state.connection)
+            Box(Modifier.padding(start = 10.dp).semantics { contentDescription = status }) {
+                PulseDot(state.connection == Connection.Connecting, state.connection == Connection.Connected)
+            }
+            Spacer(Modifier.weight(1f))
+            ActionIcon(R.drawable.ic_search, stringResource(R.string.inbox_search_label)) {
+                if (searchOpen) closeSearch() else { searching = true; askFocus = true }
+            }
+            ActionIcon(R.drawable.ic_power, stringResource(R.string.power), power)
+            Box {
+                var menu by remember { mutableStateOf(false) }
+                ActionIcon(R.drawable.ic_more, stringResource(R.string.work_options)) { menu = true }
+                DropdownMenu(menu, { menu = false }, containerColor = colors.surfaceContainerHigh) {
+                    if ("refresh" in state.capabilities) DropdownMenuItem({
+                        Text(scoped.source?.let { stringResource(R.string.inbox_refresh_source, it.title) } ?: stringResource(R.string.inbox_refresh_all))
+                    }, { menu = false; central.refreshSources(scoped.source) }, enabled = bridge != null && !state.refreshing)
+                    DropdownMenuItem({ Text(stringResource(R.string.settings)) }, { menu = false; showSettings = true })
                 }
             }
-            ActionIcon(R.drawable.ic_settings, stringResource(R.string.settings)) { showSettings = true }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 18.dp)) {
+        Unfold(searchOpen) {
+            val focus = remember { FocusRequester() }
+            Column {
+                SearchField(filters.query, { searching = true; list.requestScrollToItem(0); updateFilters(filters.copy(query = it.take(240))) },
+                    stringResource(R.string.inbox_search_label),
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).focusRequester(focus))
+                if (nativeSources.isNotEmpty() && filters.query.isNotBlank()) TextButton({ showNativeSearch = true }, Modifier.padding(start = 8.dp)) {
+                    Text(stringResource(R.string.inbox_source_search))
+                }
+            }
+            LaunchedEffect(Unit) { if (askFocus) { askFocus = false; focus.requestFocus() } }
+        }
+        // Rows glide only when something new arrives. A filter or tab change shows its result at once.
+        var calm by remember(scoped) { mutableStateOf(false) }
+        LaunchedEffect(scoped, loading) {
+            if (!loading) {
+                delay(300)
+                calm = true
+            }
+        }
+        val intro = rememberIntro(visible.isNotEmpty())
+        val haptics = LocalHapticFeedback.current
+        PullToRefreshBox(state.refreshing, {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+            if (state.connection == Connection.Connected) central.refreshSources(scoped.source) else central.connect()
+        }, Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().fadingEdges(list).refreshed(filters.copy(query = "")), state = list, contentPadding = PaddingValues(bottom = 18.dp)) {
             item(key = "controls") {
                 Column {
-                    ConnectionCard(state, central)
-                    SearchField(filters.query, { updateFilters(filters.copy(query = it.take(240))) },
-                        stringResource(R.string.inbox_search_label), Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 3.dp, end = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        FilterChip(filters.source == null, { updateFilters(filters.copy(source = null)) },
-                            { Text(stringResource(R.string.all_sources)) })
-                        Source.entries.forEach { source ->
-                            FilterChip(filters.source == source, { updateFilters(filters.copy(source = source)) }, { Text(source.title) })
+                    Unfold(state.needsAttention) {
+                        Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), shape = RoundedCornerShape(20.dp),
+                            color = colors.surface) {
+                            Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { ConnectionDetails(state, central, problemsOnly = true) }
                         }
-                        val unread = filters.readState == "unread"
-                        FilterChip(unread, { updateFilters(filters.copy(readState = if (unread) null else "unread")) },
-                            { Text(stringResource(R.string.inbox_unread)) },
-                            leadingIcon = {
-                                val progress = animateFloatAsState(if (unread) 1f else 0f, tween(160, easing = CentralEase))
-                                Box(Modifier.size(FilterChipDefaults.IconSize), contentAlignment = Alignment.Center) {
-                                    Box(Modifier.size(7.dp).graphicsLayer { alpha = 1f - progress.value }
-                                        .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-                                    Glyph(R.drawable.ic_check, Modifier.graphicsLayer {
-                                        alpha = progress.value
-                                        scaleX = 0.95f + 0.05f * progress.value
-                                        scaleY = scaleX
-                                    })
+                    }
+                    Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.services.size > 1) {
+                                Pick(stringResource(R.string.all_sources), filters.source == null) { updateFilters(filters.copy(source = null)) }
+                                for (source in state.services) Pick(source.title, filters.source == source) {
+                                    updateFilters(filters.copy(source = source))
                                 }
-                            })
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ showFilters = true }) {
-                            Text(stringResource(if (filters.advanced) R.string.inbox_filters_active else R.string.inbox_filters))
+                            }
+                            val unread = filters.readState == "unread"
+                            Pick(stringResource(R.string.inbox_unread), unread) {
+                                updateFilters(filters.copy(readState = if (unread) null else "unread"))
+                            }
                         }
-                        if (nativeSources.isNotEmpty()) {
-                            TextButton({ showNativeSearch = true }) { Text(stringResource(R.string.inbox_source_search)) }
+                        // The unread chip already shows its own state.
+                        val active = filters.copy(readState = null).advanced
+                        Box {
+                            ActionIcon(R.drawable.ic_settings, stringResource(if (active) R.string.inbox_filters_active else R.string.inbox_filters)) {
+                                showFilters = true
+                            }
+                            if (active) Box(Modifier.align(Alignment.TopEnd).padding(9.dp).size(8.dp).background(colors.primary, CircleShape))
                         }
                     }
-                    Text(stringResource(if (page == null) R.string.inbox_loaded_scope else R.string.inbox_synced_scope),
-                        modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    state.refreshMessage?.let { message ->
-                        Text(stringResource(message),
-                            modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.bodySmall, color = if (message == R.string.inbox_refresh_failed)
-                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    // A good refresh is visible in the list. Only a problem needs words.
+                    state.refreshMessage?.takeIf { it != R.string.inbox_refresh_success }?.let { message ->
+                        Text(stringResource(message), Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelMedium,
+                            color = if (message == R.string.inbox_refresh_failed) colors.error else colors.onSurfaceVariant)
                     }
                     if (failed) {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
@@ -185,19 +242,15 @@ internal fun InboxScreen(
                             TextButton({ retry++ }) { Text(stringResource(R.string.reconnect)) }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(top = 12.dp))
                 }
             }
-            items(visible, key = { it.id }) { item ->
-                Column(Modifier.padding(horizontal = 8.dp)) {
-                    InboxRow(item, filters.observed) { central.open(item) }
-                    HorizontalDivider(Modifier.padding(start = 66.dp, end = 12.dp))
-                }
+            itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
+                InboxRow(item, clock, scoped.source == null, (if (!calm) Modifier else Modifier.animateItem(
+                    tween(160, easing = CentralEase), tween(220, easing = CentralEase), tween(100))).padding(horizontal = 12.dp).intro(intro, index)) { central.open(item) }
             }
-            if (loading) item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
+            // A silent sync keeps the rows still. Only an empty list needs to say it is working.
+            if (loading && visible.isEmpty()) item(key = "loading") {
+                Skeleton(7, Modifier.padding(horizontal = 12.dp))
             }
             if (visible.isEmpty() && !loading) item(key = "empty") {
                 val message = when (state.connection) {
@@ -209,7 +262,6 @@ internal fun InboxScreen(
                 }
                 Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Glyph(if (filters != InboxFilters()) R.drawable.ic_search else R.drawable.ic_mail, Modifier.size(32.dp))
                     Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (filters != InboxFilters()) TextButton({ updateFilters(InboxFilters()) }) {
                         Text(stringResource(R.string.inbox_reset_filters))
@@ -218,14 +270,14 @@ internal fun InboxScreen(
             }
             val currentPage = page
             val next = currentPage?.next
-            if (remote != null && currentPage != null && next != null && !loading) item(key = "more") {
+            if (remote != null && currentPage != null && next != null) item(key = "more") {
                 TextButton({
                     if (loading) return@TextButton
                     loading = true
                     failed = false
                     scope.launch {
                         try {
-                            val more = remote.items(filters, next)
+                            val more = remote.items(scoped, next)
                             if (page === currentPage) {
                                 page = more.copy(items = (currentPage.items + more.items).distinctBy(InboxItem::id))
                             }
@@ -244,14 +296,15 @@ internal fun InboxScreen(
                             loading = false
                         }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.inbox_more)) }
+                }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text(stringResource(R.string.inbox_more)) }
             }
+        }
         }
     }
 
     if (showSettings) InboxSettings(state, central, requestNotifications, { showSettings = false })
     if (showFilters) {
-        InboxFilterDialog(filters, facets, state.savedInboxViews, central::saveInboxView, central::removeInboxView,
+        InboxFilterSheet(filters, facets, state.savedInboxViews, central::saveInboxView, central::removeInboxView,
             { next -> showFilters = false; updateFilters(next) }, { showFilters = false })
     }
     if (showNativeSearch) {
@@ -261,7 +314,7 @@ internal fun InboxScreen(
 
 internal fun CentralState.availableNativeSearchSources(): List<Source> {
     if (connection != Connection.Connected || "search" !in capabilities) return emptyList()
-    return Source.entries.filter { source ->
+    return services.filter { source ->
         val detail = sourceDetails[source]
         when (detail?.state ?: sources[source]) {
             "ready" -> detail?.search != false && detail?.binding == bindings[source]
@@ -279,14 +332,38 @@ private fun InboxSettings(
     requestNotifications: () -> Unit,
     dismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val lock = central.lock
+    val alerts = remember { context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
     AlertDialog(onDismissRequest = dismiss,
         title = { Text(stringResource(R.string.settings)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.computer_endpoint, state.pairing?.endpoint?.url.orEmpty()))
-                Text(if (state.pairing?.endpoint?.tailscale == true) "Tailscale" else stringResource(R.string.local_network))
-                TextButton({ dismiss(); central.editPairing(true) }) { Text(stringResource(R.string.change_connection)) }
-                if (android.os.Build.VERSION.SDK_INT >= 33) TextButton(requestNotifications) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (service in AppService.entries) {
+                        val shown = service !in state.hiddenServices
+                        FilterChip(shown, { central.toggleService(service) }, { Text(service.title) },
+                            enabled = state.hiddenServices.toggled(service) != state.hiddenServices)
+                    }
+                }
+                Text(stringResource(R.string.services_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val activity = LocalActivity.current
+                if (lock.available && activity != null) Row(Modifier.fillMaxWidth().toggleable(lock.enabled, role = Role.Switch) { lock.toggle(activity) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.lock_setting), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.lock_hint), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(lock.enabled, null)
+                }
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                ConnectionDetails(state, central)
+                Text(state.pairing?.endpoint?.url.orEmpty(), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton({ dismiss(); central.editPairing(true) }, contentPadding = PaddingValues()) { Text(stringResource(R.string.change_connection)) }
+                if (android.os.Build.VERSION.SDK_INT >= 33 && !alerts) TextButton(requestNotifications, contentPadding = PaddingValues()) {
                     Text(stringResource(R.string.allow_notifications))
                 }
             }
@@ -298,11 +375,20 @@ private fun InboxSettings(
 @Composable
 internal fun SearchField(query: String, update: (String) -> Unit, label: String, modifier: Modifier) {
     val keyboard = LocalSoftwareKeyboardController.current
-    OutlinedTextField(query, update, modifier = modifier, singleLine = true, label = { Text(label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-        leadingIcon = { Glyph(R.drawable.ic_search, Modifier.size(20.dp)) },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-        trailingIcon = if (query.isNotEmpty()) {
-            { ActionIcon(R.drawable.ic_close, stringResource(R.string.search_clear)) { update("") } }
-        } else null)
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier, shape = CircleShape, color = colors.surface) {
+        Row(Modifier.heightIn(min = 48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(R.drawable.ic_search, Modifier.size(18.dp))
+            BasicTextField(query, update, Modifier.weight(1f).padding(horizontal = 12.dp), singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }), decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) Text(label, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                })
+            if (query.isNotEmpty()) ActionIcon(R.drawable.ic_close, stringResource(R.string.search_clear)) { update("") }
+        }
+    }
 }

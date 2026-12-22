@@ -46,7 +46,8 @@ internal class OfflineChats(
             val rows = data.getJSONArray("messages")
             val messages = List(rows.length()) { i ->
                 val row = rows.getJSONArray(i)
-                Message(row.getString(0), row.getString(1), row.getString(2), row.getLong(3), row.getBoolean(4))
+                Message(row.getString(0), row.getString(1), row.getString(2), row.getLong(3), row.getBoolean(4),
+                    row.optJSONArray(5).previews(row.getString(2), row.optBoolean(6)))
             }
             require(messages.size in 1..ChatWindow)
             HistoryPage(messages, data.stringOrNull("before"))
@@ -59,7 +60,9 @@ internal class OfflineChats(
         val window = page.window()
         for (message in window.messages) {
             rows.put(JSONArray().put(message.id).put(message.author).put(message.text)
-                .put(message.timestamp).put(message.own))
+                .put(message.timestamp).put(message.own).apply {
+                    if (message.images.isNotEmpty()) put(JSONArray(message.images)).put(true)
+                })
         }
         write(fileFor(scope, item), scope, JSONObject().put("messages", rows).put("before", window.before))
     }

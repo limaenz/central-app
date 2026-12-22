@@ -3,7 +3,14 @@ Copyright 2026 limaenz and contributors
 
 Central App is distributed under the Apache License, Version 2.0 (see LICENSE).
 The Android app uses AndroidX and Jetpack Compose, Kotlin and kotlinx.coroutines,
-ZXing Android Embedded (JourneyApps) and ZXing Core (ZXing authors).
+ZXing Android Embedded (JourneyApps) and ZXing Core (ZXing authors), and OkHttp
+and Okio (Square, Inc.).
+The T3 Code tab is an independent client for the T3 Code server protocol. It is
+not affiliated with or endorsed by the T3 Code project:
+https://github.com/pingdotgg/t3code
+Its list rules, project colors and provider icons follow that project, which is
+Copyright (c) 2026 T3 Tools Inc. and distributed under the MIT License. Provider
+logos are trademarks of their owners.
 The interface palette is inspired by Omarchy Vantablack:
 https://omarchytheme.com/themes/vantablack/
 

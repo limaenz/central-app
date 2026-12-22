@@ -72,13 +72,29 @@ data class InboxPage(
     val sources: Map<Source, String>,
     val sourceDetails: Map<Source, SourceDetail> = emptyMap(),
     val capabilities: Set<String> = emptySet(), val itemId: String? = null, val itemBinding: String? = null,
-)
+) {
+    fun newIn(services: List<Source>): Map<Source, Int> =
+        mapOf(Source.Teams to teams, Source.Outlook to outlook).filter { (source, count) -> count > 0 && source in services }
+}
 data class FilterPage(val items: List<InboxItem>, val next: String?, val facets: InboxFacets, val total: Int)
 data class NativeSearchResult(val items: List<InboxItem>, val partial: Boolean)
 data class Message(
     val id: String, val author: String, val text: String, val timestamp: Long, val own: Boolean,
+    val images: List<String> = emptyList(),
+    val expandable: Boolean = false,
 )
-data class HistoryPage(val messages: List<Message>, val before: String?)
+data class HistoryPage(val messages: List<Message>, val before: String?, val monitored: Boolean = false)
+
+// Keep empty slots for unavailable previews. This also reads pre-image offline pages.
+private val webLink = Regex("""(?:https?://|www\.)\S+""", RegexOption.IGNORE_CASE)
+
+internal fun JSONArray?.previews(text: String, inlineOnly: Boolean): List<String> {
+    if (this == null || length() == 0) return emptyList()
+    // Older adapters also sent unfurled site artwork. Avoid persisting or rendering it.
+    if (!inlineOnly && webLink.containsMatchIn(text)) return emptyList()
+    return List(minOf(length(), 4)) { optString(it).takeIf { data -> data.length <= 64000 }.orEmpty() }
+}
+
 enum class Delivery(val wire: String) {
     Pending("pending"), Sent("sent"), Failed("failed"), Uncertain("uncertain");
 
@@ -142,26 +158,34 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
         return NativeSearchResult(items, json.optBoolean("partial", true))
     }
 
-    suspend fun refresh(source: Source?, bindings: Map<Source, String>): Map<Source, Boolean> {
+    suspend fun refresh(source: Source?, bindings: Map<Source, String>, automatic: Boolean = false): Map<Source, Boolean> {
         val requested = source?.let(::listOf) ?: Source.entries
         val scopedBindings = JSONObject().apply {
             requested.forEach { put(it.wire, bindings[it]) }
         }
         val body = JSONObject().put("source", source?.wire).put("bindings", scopedBindings)
+        if (automatic) body.put("automatic", true)
         val statuses = request("/v1/refresh", body).getJSONObject("sources")
         return requested.associateWith { statuses.optJSONObject(it.wire)?.opt("ok") == true }
     }
 
-    suspend fun history(id: String, before: String?, binding: String? = null): HistoryPage {
+    suspend fun history(id: String, before: String?, binding: String? = null, probe: String? = null): HistoryPage {
         val json = request("/v1/history", JSONObject().put("id", id).apply {
             if (before != null) put("before", before)
+            if (probe != null) put("probe", probe)
             if (binding != null) put("binding", binding)
         })
         return HistoryPage(json.getJSONArray("messages").objects { row ->
             Message(row.getString("id"), row.optString("author"), row.getString("text"),
-                row.optLong("timestamp"), row.optBoolean("own"))
-        }, json.stringOrNull("before"))
+                row.optLong("timestamp"), row.optBoolean("own"), row.optJSONArray("images").previews(
+                    row.getString("text"), row.optBoolean("inlineOnly")), row.optBoolean("expandable"))
+        }, json.stringOrNull("before"), json.optBoolean("monitored"))
     }
+
+    suspend fun image(id: String, binding: String, messageId: String, index: Int, edge: Int): String? =
+        request("/v1/image", JSONObject().put("id", id).put("binding", binding)
+            .put("messageId", messageId).put("index", index).put("edge", edge))
+            .stringOrNull("image")?.takeIf { it.length <= 480_000 }
 
     suspend fun reply(id: String, text: String, requestId: String, binding: String? = null): ReplyResult =
         request("/v1/replies", JSONObject().put("id", id).put("text", text).put("requestId", requestId)

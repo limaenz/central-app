@@ -4,9 +4,9 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 
 [English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
-## [Downloads v0.4.0](https://github.com/limaenz/central-app/releases/tag/v0.4.0)
+## [Downloads v0.5.0](https://github.com/limaenz/central-app/releases/tag/v0.5.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.4.0/central-app-v0.4.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.4.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.4.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.5.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.5.0/SHA256SUMS)
 
 A lupa do chat pesquisa por autor e texto nas mensagens já carregadas. Use as setas para percorrer os resultados sem perder o contexto. Ao fechar a busca, você volta ao ponto de leitura.
 
@@ -25,7 +25,10 @@ _Conversa e busca com mensagens fictícias._
 | **Outlook** | Assunto, remetente, prévia, horário e estado de leitura quando expostos pela interface, além da leitura do corpo sob demanda |
 | **Busca e filtros** | Pesquisa nos itens sincronizados, filtros combinados e visões salvas no aparelho |
 | **Busca na origem** | Consulta sob demanda no Teams e no Outlook, inclusive com a janela do navegador em segundo plano. No Teams, exibe prévias de Mensagens |
-| **Conexão** | Pareamento com a ponte, HTTPS na rede privada e pausa persistente de sincronização pelo app |
+| **T3 Code** | Conversas com os agentes de um servidor que você escolhe, ao vivo, com envio de texto e imagens, aprovações, perguntas e avisos. Liga o celular direto ao servidor, sem o navegador |
+| **Serviços** | Escolha entre Teams, Outlook e T3 Code. O que você não usa sai do app e dos avisos |
+| **Conexão** | Pareamento com a ponte e HTTPS na rede privada. O app abre desligado, e um botão liga ou desliga tudo |
+| **Autorização** | Ligar o app e enviar uma mensagem no Teams pedem a biometria ou o PIN do celular |
 
 O Android guarda uma cópia criptografada da lista do Teams e das mensagens já carregadas. Você pode fechar o app e voltar a ler e pesquisar essas conversas sem rede ou computador. O armazenamento é limitado a 5 MiB. Mensagens inéditas e envios dependem da sessão conectada. Consulte os [limites do histórico local](docs/INSTALACAO.md#uso-diário).
 
@@ -67,6 +70,8 @@ A ponte mantém títulos, prévias, metadados e avisos recentes no computador. O
 Em perfis de trabalho, use a Central conforme as permissões da sua organização. A visita a um e-mail ou chat pode atualizar o estado de leitura no serviço. Os [detalhes de uso e diagnóstico](docs/INSTALACAO.md#solução-de-problemas) ajudam a verificar as limitações da sua instalação.
 
 ## Projeto aberto
+
+Nenhum servidor, conta ou credencial vem no código. Cada pessoa informa os seus ao parear, e as [opções de configuração](docs/INSTALACAO.md#configuração) cobrem a ponte, o navegador, a rede e a distribuição de uma versão própria.
 
 Consulte as [instruções de desenvolvimento](CONTRIBUTING.md) para compilar o APK, testar os adaptadores com páginas fictícias e enviar uma contribuição. O código fica em [android/](android/), [bridge/](bridge/) e [extension/](extension/). Use [Issues](https://github.com/limaenz/central-app/issues) para bugs e sugestões. Relatos de segurança e privacidade seguem o [canal de divulgação privada](SECURITY.md).
 

@@ -1,5 +1,8 @@
 package br.local.central
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -10,6 +13,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,8 +43,13 @@ internal fun ChatComposer(state: CentralState, item: InboxItem, central: Central
     val delivery = reply?.result?.delivery
     var confirmed by remember { mutableStateOf(false) }
     var previous by remember { mutableStateOf(delivery) }
+    val haptics = LocalHapticFeedback.current
+    val activity = LocalActivity.current
     LaunchedEffect(delivery) {
         confirmed = delivery == Delivery.Sent && previous != Delivery.Sent
+        // The phone may be out of sight by the time Teams answers.
+        if (confirmed) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        else if (delivery == Delivery.Failed && previous == Delivery.Pending) haptics.performHapticFeedback(HapticFeedbackType.Reject)
         previous = delivery
         if (confirmed) {
             delay(1500)
@@ -62,6 +72,7 @@ internal fun ChatComposer(state: CentralState, item: InboxItem, central: Central
                     modifier = Modifier.weight(1f).padding(end = 8.dp).heightIn(min = 48.dp),
                     interactionSource = input, textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                     cursorBrush = SolidColor(colors.primary), maxLines = 5,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     decorationBox = { field ->
                         Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                             if (text.isEmpty()) Text(stringResource(R.string.message), color = colors.onSurfaceVariant)
@@ -74,7 +85,7 @@ internal fun ChatComposer(state: CentralState, item: InboxItem, central: Central
                     else -> R.string.send
                 }
                 val label = stringResource(action)
-                FilledIconButton({ central.sendReply(item) }, enabled = enabled, interactionSource = button,
+                FilledIconButton({ if (activity != null) central.sendReply(activity, item) }, enabled = enabled, interactionSource = button,
                     modifier = Modifier.size(48.dp).graphicsLayer {
                         scaleX = scale.value
                         scaleY = scale.value

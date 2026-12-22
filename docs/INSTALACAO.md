@@ -60,19 +60,57 @@ python3 -m bridge serve --pair --bind IP_PRIVADO_DO_COMPUTADOR --cert CERTIFICAD
 
 No app, escolha **Rede local**. Informe o endereço HTTPS com a porta 8787, se estiver usando a porta padrão, e o código que apareceu no terminal. Mantenha o endpoint restrito à rede privada e aos dispositivos autorizados.
 
+## 4. Conecte o T3 Code
+
+Este passo é opcional e não depende da ponte. O servidor T3 Code precisa ter um endereço HTTPS alcançável pelo celular.
+
+1. No T3 Code, abra **Settings → Connections**, escolha o ambiente e crie um link de pareamento.
+2. Na Central, abra a aba **Code** e leia o QR Code ou cole o link. O convite vale uma vez e expira em poucos minutos.
+3. Confira o nome do ambiente no topo da lista.
+
+Em uma máquina ligada só pelo T3 Connect, a tela pode mostrar apenas o código, sem o endereço. Nesse caso, use **Preencher manualmente** com o endereço HTTPS do túnel e o código. Se você tem acesso ao terminal dessa máquina, `t3 auth pairing create` gera o link completo e limita o acesso a conversas:
+
+```sh
+t3 auth pairing create --scope orchestration:read --scope orchestration:operate --ttl 10m --label Central --base-url https://ENDERECO
+```
+
+Para trocar de ambiente, use **Opções → Desconectar** na aba. Isso apaga a chave, o token e a lista salvos no celular. Para revogar o acesso de um aparelho perdido, remova a sessão **Central** nas conexões do T3 Code.
+
+A aba envia imagens. Outros tipos de arquivo ainda não são enviados. Pedidos de segredo, de link e de transferência entre agentes precisam ser respondidos no T3 Code.
+
+## Configuração
+
+O código não traz servidor, conta ou credencial. Os endereços e códigos entram no pareamento e ficam no seu aparelho e no seu computador.
+
+No app, abra **Configurações** e escolha os serviços que você usa. Ocultar Teams ou Outlook retira o serviço da lista e dos avisos. A extensão continua lendo a aba até você pausá-la. Ocultar o T3 Code encerra a conexão com o servidor e preserva o pareamento. O idioma segue o do aparelho.
+
+| Ponte (`python3 -m bridge serve`) | Padrão | Uso |
+| --- | --- | --- |
+| `--port` | `8787` | Porta local. Use o mesmo valor em `setup-tailscale` |
+| `--bind` | `127.0.0.1` | Endereço de escuta. Troque pelo IP privado para usar a rede local |
+| `--cert` e `--key` | vazio | Certificado e chave HTTPS da rede local |
+| `--state-dir` ou `CENTRAL_STATE_DIR` | pasta de dados do usuário | Onde a ponte guarda o banco e os pareamentos. Use o mesmo valor no navegador e na ponte |
+
+O registro do host aceita `--browser`, `--extension-id` e `--manifest-dir`, para navegadores que usam outra pasta. O comando `setup-tailscale` aceita `--https-port`.
+
+Para distribuir uma versão própria do app, defina o identificador e a assinatura. As variáveis estão no [guia de releases](RELEASE.md#versão-própria).
+
 ## Uso diário
 
-- **Desconectar** pausa a consulta e os avisos no Android. Em modo Tailscale, a Central também solicita a desconexão do cliente oficial. Isso pode afetar outros apps que usam a mesma VPN. **Conectar** retoma a consulta e pode recuperar os avisos que a ponte registrou na janela de até 24 horas.
+- A Central abre desligada. Toque em **Conectar** e confirme com a biometria ou o PIN para ligar todos os serviços. O celular precisa ter um bloqueio de tela. Para desligar, use o botão de energia no topo ou **Desconectar** no aviso de conexão.
+- **Desconectar** encerra a consulta, o T3 Code e os avisos no Android. Em modo Tailscale, a Central também solicita a desconexão do cliente oficial. Isso pode afetar outros apps que usam a mesma VPN. **Conectar** retoma a consulta e pode recuperar os avisos que a ponte registrou na janela de até 24 horas.
 - **Pausar extensão** interrompe observação, leitura e envio das abas na extensão. O computador precisa continuar com a ponte e as abas disponíveis para acompanhar atividade enquanto o Android está pausado.
-- Toque na seta circular para atualizar a origem selecionada ou ambas em **Todos**. Expanda os detalhes da conexão para ver a última sincronização ou desconectar.
+- Para proteger o conteúdo no celular, ligue **Exigir desbloqueio** em **Configurações**. A Central passa a pedir biometria ou PIN ao abrir e depois de um minuto fora dela.
+- Puxe a lista para baixo, ou use o menu do topo, para atualizar a origem selecionada ou ambas em **Todos**. Em **Configurações**, no mesmo menu, veja a última sincronização de cada serviço.
 - A lista recente do Teams e os históricos que você abrir ficam disponíveis mesmo ao reiniciar o app sem rede. A Central mostra a prévia identificada quando ainda não recebeu mensagens dessa conversa. A busca dentro do chat usa as mensagens carregadas no celular.
 - A cópia local guarda até 200 entradas da lista e até 160 mensagens por conversa, com no máximo 64 históricos e 5 MiB de arquivos no total. O app remove primeiro os históricos gravados há mais tempo. Ele não baixa anexos. A quantidade disponível pode ser menor se o Teams só renderizou uma parte da conversa.
-- Por 30 segundos, reabrir um chat recente sem mudança de prévia ou horário usa a cópia em memória. Na volta da conexão ou em caso de falha transitória, a Central tenta atualizar o chat aberto. O envio continua exigindo uma ação sua. A leitura local não precisa da ponte, do navegador nem do foco do computador.
+- Ao reabrir um chat, a Central mostra a cópia local enquanto confere o histórico. Com o app em primeiro plano, tenta recuperar a origem vinculada se o navegador a suspender ou a ponte perder contato. Os intervalos aumentam de 1 a 5 minutos se a falha persistir. A Central mantém a sessão de login sob seu controle.
+- Toque em uma imagem do Teams para abri-la em tela cheia. Use dois dedos para ampliar até 6× e arraste para ler os detalhes. O toque duplo alterna entre ampliar e ajustar à tela. Toque na porcentagem para voltar a 100% ou na imagem para ocultar os controles. A Central omite a arte de prévia dos links. Uma imagem que o navegador não permite ler recebe um aviso.
 - Receber mensagens inéditas, buscar na origem, carregar páginas ainda não salvas e enviar respostas dependem da sessão conectada. A leitura do histórico não ativa a aba. Atualizar uma origem suspensa manualmente pelo celular pode reativar a aba por um instante.
 - Desconectar preserva o histórico. Remover ou substituir o pareamento, detectar uma autorização inválida, sair da conta do Teams ou trocar seu vínculo apaga as cópias locais. A Central só detecta mudanças remotas quando consegue se comunicar com a ponte.
 - No Teams, toque na lupa para buscar por autor ou texto nas mensagens carregadas. Use **Carregar anteriores** para ampliar o histórico. A seta flutuante leva às mensagens recentes.
 - Ao enviar, aguarde a confirmação do Teams. Se a confirmação não chegar, confira a conversa antes de liberar outro envio. Editar o rascunho durante a espera preserva o novo texto.
-- A busca principal consulta itens sincronizados. Quando **Buscar na aba** estiver disponível, ela aciona a busca do site na aba vinculada e retorna os resultados que a extensão consegue verificar. A consulta vai para o serviço de origem e a lista de resultados fica separada dos avisos.
+- Toque na lupa para pesquisar nos itens sincronizados. Quando **Buscar na aba** estiver disponível, ela aciona a busca do site na aba vinculada e retorna os resultados que a extensão consegue verificar. A consulta vai para o serviço de origem e a lista de resultados fica separada dos avisos.
 - Abrir um chat ou um e-mail pode alterar seu estado de leitura conforme o serviço e a configuração. No Outlook, a Central limita suas ações à leitura e à busca.
 
 ## Solução de problemas

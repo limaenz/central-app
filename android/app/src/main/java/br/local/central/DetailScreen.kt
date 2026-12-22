@@ -7,13 +7,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -35,15 +34,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun DetailScreen(state: CentralState, detail: Detail, central: Central) {
+internal fun DetailScreen(state: CentralState, detail: Detail, central: Central, back: () -> Unit) {
     val item = detail.item
     val teams = item.source == Source.Teams
     val messages = remember(detail.messages, teams) {
         if (teams) orderedMessages(detail.messages).asReversed() else detail.messages
     }
     val clock = rememberChatClock()
-    val history = rememberLazyListState()
+    // Retain a small strip of adjacent bubbles for short direction changes.
+    val history = if (teams) {
+        val window = remember { LazyLayoutCacheWindow(ahead = 180.dp, behind = 320.dp) }
+        rememberLazyListState(cacheWindow = window)
+    } else rememberLazyListState()
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     fun closeSearch() {
@@ -93,15 +97,15 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
             }
             LaunchedEffect(Unit) { focus.requestFocus() }
         } else {
-            ThreadHeader(item, central::close) { searching = true }
+            ThreadHeader(item, back) { searching = true }
         }
-        HorizontalDivider()
         val paused = teams && (!connected || state.sources[Source.Teams] != "ready" ||
             detail.error == R.string.chat_sync_paused)
         val notice = when {
             detail.error != null && detail.error != R.string.chat_sync_paused -> detail.error
             paused && messages.isNotEmpty() -> R.string.chat_last_sync
             paused -> R.string.chat_sync_paused
+            !detail.loading && detail.hasNewerActivity() -> R.string.chat_newer_activity
             detail.cached -> if (detail.loading) R.string.chat_updating else R.string.chat_last_sync
             else -> null
         }
@@ -116,7 +120,7 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
                     TextButton(central::retryHistory) {
                         Text(when {
                             !connected -> stringResource(R.string.connect)
-                            teams && !paused && detail.cached -> stringResource(R.string.inbox_refresh_source, item.source.title)
+                            teams && !paused -> stringResource(R.string.inbox_refresh_source, item.source.title)
                             else -> stringResource(R.string.reconnect)
                         })
                     }
@@ -124,7 +128,7 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = teams,
+            LazyColumn(Modifier.fillMaxSize().fadingEdges(list, teams), state = list, reverseLayout = teams,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = if (teams) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
                 if (!teams) item(key = "subject") {
@@ -137,7 +141,9 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central)
                         val motion = if (searching || i != 0) Modifier else Modifier.animateItem(
                             fadeInSpec = tween(160, easing = CentralEase), placementSpec = null,
                             fadeOutSpec = null)
-                        ChatBubble(message, messages.getOrNull(i + 1), messages.getOrNull(i - 1), i == target, clock, motion)
+                        ChatBubble(message, messages.getOrNull(i + 1), messages.getOrNull(i - 1), i == target, clock, motion) { index, size ->
+                            central.imageDetail(item, message, index, size)
+                        }
                     } else {
                         MailBody(message)
                     }
@@ -185,16 +191,7 @@ private fun ThreadHeader(item: InboxItem, back: () -> Unit, search: () -> Unit) 
     Row(Modifier.fillMaxWidth().padding(end = 6.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
         ActionIcon(R.drawable.ic_back, stringResource(R.string.back), back)
         if (teams) {
-            val initials = remember(item.title) {
-                val words = item.title.split(' ').mapNotNull { it.firstOrNull()?.takeIf(Char::isLetterOrDigit) }
-                listOfNotNull(words.firstOrNull(), words.lastOrNull()?.takeIf { words.size > 1 })
-                    .joinToString("").uppercase()
-            }
-            Box(Modifier.size(40.dp).background(Brush.linearGradient(listOf(colors.surfaceBright, colors.surface)), CircleShape),
-                contentAlignment = Alignment.Center) {
-                if (initials.isEmpty()) Glyph(R.drawable.ic_chat)
-                else Text(initials, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
+            Avatar(item.title, item.source)
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -209,7 +206,7 @@ private fun ThreadHeader(item: InboxItem, back: () -> Unit, search: () -> Unit) 
 }
 
 @Composable
-private fun JumpToLatest(list: LazyListState, modifier: Modifier) {
+internal fun JumpToLatest(list: LazyListState, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 64.dp.roundToPx() }
     val away by remember(list, threshold) {

@@ -17,3 +17,9 @@ extension/dist/
 *.sqlite3-journal
 *.sqlite3-wal
 *.sqlite3-shm
+*.pfx
+*.pem
+*.key
+*.log
+*.har
+/notes/

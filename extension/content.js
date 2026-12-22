@@ -1,8 +1,10 @@
 (function () {
   "use strict";
 
-  if (globalThis.CentralContentLoaded) return;
-  globalThis.CentralContentLoaded = true;
+  // A newer worker can replace the reader in place, without navigating Teams.
+  const previousReader = globalThis.CentralContentLoaded;
+  if (previousReader?.revision === 3) return;
+  previousReader?.dispose?.();
 
   const api = globalThis.browser ?? globalThis.chrome;
   const { classify, readSourceRef, makeId, parseId, text, body, timestamp, validateCommand } = CentralContract;
@@ -10,6 +12,9 @@
   const snapshotLimit = 80;
   const teamsHistoryTimes = new Map();
   const chatOffsets = new Map();
+  // Weak keys avoid retaining nodes recycled by Teams. A late image can finish
+  // after its text, without changing the last message ID.
+  const imageStates = new WeakMap();
   const outlookFrontiers = new Map();
   const definition = {
     teams: {
@@ -157,15 +162,15 @@
       }
     }
 
-    const labels = new Set([...element.querySelectorAll('button,[role="button"],[role="img"],[data-icon-name]')]
+    const labels = new Set([...element.querySelectorAll('button,[role="button"],[role="img"],[data-icon-name],i[title],svg[aria-label],img[alt]')]
       .filter(control => !control.closest('[hidden],[aria-hidden="true"]'))
-      .flatMap(control => [control.getAttribute("aria-label"), control.getAttribute("title")]).map(value => text(value)));
+      .flatMap(control => [control.getAttribute("aria-label"), control.getAttribute("title"), control.getAttribute("alt")]).map(value => text(value)));
     for (const [key, positive, negative, yes, no] of [
       ["readState", /^(?:mark as unread|marcar como n[ãa]o lid[oa]|marcar como no le[ií]do)$/iu,
         /^(?:mark as read|marcar como lid[oa]|marcar como le[ií]do)$/iu, "read", "unread"],
       ["flagged", /^(?:clear flag|unflag|remover sinalizador|limpar sinalizador|quitar marca)$/iu,
         /^(?:flag|sinalizar|marcar para seguimiento)$/iu, true, false],
-      ["hasAttachment", /^(?:attachment|attachments|anexo|anexos|adjunto|adjuntos)$/iu,
+      ["hasAttachment", /^(?:(?:has )?attachments?|(?:(?:tem|contém|possui) )?anexos?|(?:tiene )?adjuntos?)$/iu,
         /^(?:no attachments|sem anexos|sin adjuntos)$/iu, true, false],
       ["importance", /^(?:high importance|alta import[âa]ncia|importancia alta)$/iu,
         /^(?:low importance|baixa import[âa]ncia|importancia baja)$/iu, "high", "low"]
@@ -237,7 +242,7 @@
     return ids.size === 1 ? ids.values().next().value : null;
   }
 
-  function collect(current, resultList = null) {
+  function collect(current, resultList = null, onlyId = null) {
     const { name, spec } = current;
     const uniqueRows = new Map();
     const duplicateIds = new Set();
@@ -249,7 +254,7 @@
       if (element.parentElement?.closest(spec.rows)) continue;
       const ref = reference(element, current);
       const id = makeId(name, ref);
-      if (!id) continue;
+      if (!id || (onlyId && id !== onlyId)) continue;
       if (uniqueRows.has(id)) {
         duplicateIds.add(id);
         continue;
@@ -308,7 +313,8 @@
     if ((!time && !current.fixture && (!known || mid !== known.mid)) ||
         time > (known?.timestamp ?? 0) ||
         (time && known?.mid === mid && time === known.timestamp && known.eventKey === row.item.eventKey)) {
-      const preview = text(content(messageBody(last, spec)), 500);
+      const preview = text(content(messageBody(last, spec)), 500) ||
+        (messageImages(last).length ? "📷" : "");
       teamsHistoryTimes.delete(id);
       teamsHistoryTimes.set(id, { timestamp: time, eventKey: row.item.eventKey, mid, preview, listPreview: row.item.preview });
       if (teamsHistoryTimes.size > snapshotLimit) teamsHistoryTimes.delete(teamsHistoryTimes.keys().next().value);
@@ -329,8 +335,8 @@
     if (!viewport || viewport.scrollTop > 2 || !pivot) return null;
     const filter = unique(document, 'button#mailListFilterMenu');
     if (!filter || filter.getAttribute("aria-expanded") === "true") return null;
-    // In the observed Portuguese layout, selecting a filter replaces the icon-only default label.
-    const defaultLabel = filter.getAttribute("aria-label") === "Filtrar" && !filter.hasAttribute("title") &&
+    // Selecting a filter replaces the icon-only default label.
+    const defaultLabel = /^(?:filter|filtrar)$/iu.test(filter.getAttribute("aria-label") ?? "") && !filter.hasAttribute("title") &&
       !filter.hasAttribute("data-value") && !text(content(filter).replace(/\p{Private_Use}/gu, ""));
     if (!defaultLabel && filter.getAttribute("data-value") !== "all") return null;
     const dated = [...rows.values()].map(({ item }) => item).filter(item => item.metadata.civilTime);
@@ -912,10 +918,66 @@
 
   function messageBody(node, spec) {
     return node.querySelector(spec.messageText) ??
-      (node.matches('[data-tid="chat-pane-message"][data-mid]') && !node.children.length ? node : null);
+      (node.matches('[data-tid="chat-pane-message"][data-mid]') ? node : null);
   }
 
-  function readTeams(panel, spec) {
+  function imageState(img) {
+    return img.complete && img.naturalWidth > 0;
+  }
+
+  function messageImages(node) {
+    const images = node.querySelectorAll("img");
+    if (!images.length) return [];
+    const excluded = '[hidden],[role="presentation"][aria-hidden="true"],[data-tid*="avatar" i],' +
+      '[data-tid*="emoji" i],[class*="emoji" i],[data-tid*="reaction" i],[data-tid*="quote" i],blockquote,' +
+      '[data-tid*="unfurl" i],[data-testid*="unfurl" i],[data-tid*="link-preview" i],' +
+      '[data-testid*="link-preview" i],[data-tid*="url-preview" i],[data-tid*="link-card" i],' +
+      '[data-tid*="linkpreview" i],[data-tid*="rich-link" i],[data-tid*="adaptive-card" i]';
+    const hasLink = Boolean(node.querySelector('a[href], [role="link"]')) ||
+      /(?:https?:\/\/|www\.)\S+/i.test(node.textContent);
+    return [...images].filter(img => {
+      if (img.closest(excluded)) return false;
+      const sent = img.closest('[itemtype*="AMSImage" i],[data-tid*="inline-image" i],' +
+        '[data-tid*="image-attachment" i],[data-tid="image-renderer"],[data-tid="chat-image"]');
+      if (!sent && (hasLink || img.closest('a[href],[role="link"]'))) return false;
+      return !(img.complete && img.naturalWidth && Math.max(img.naturalWidth, img.naturalHeight) <= 24);
+    }).slice(0, 4);
+  }
+
+  // Only pixels already readable by the page. Never forward URLs or fetch media.
+  function encodePhoto(img, remaining, detailEdge = 0) {
+    if (!img.complete || !img.naturalWidth || remaining < 1024) return "";
+    const canvas = document.createElement("canvas");
+    try {
+      const sizes = detailEdge ? [detailEdge, Math.round(detailEdge * 0.75), Math.round(detailEdge * 0.5)] : [720, 420, 240];
+      for (const edge of sizes) {
+        const scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL("image/jpeg", detailEdge ? 0.91 : 0.8).split(",")[1];
+        if (data?.startsWith("/9j/") && data.length <= remaining) return data;
+      }
+    } catch { /* Cross-origin or unavailable pixels still get a visible placeholder. */ }
+    return "";
+  }
+
+  // A high-resolution request must never navigate, scroll or use a media URL.
+  function imageDetail(current, command, target) {
+    const row = collect(current, null, command.id).get(command.id);
+    const panel = panelFor(current, target, row, true);
+    if (!panel || panel.matches('[aria-busy="true"]')) return { image: "" };
+    const nodes = matches(panel, current.spec.message).filter(node =>
+      !node.querySelector(current.spec.message) && messageId(node) === command.messageId);
+    if (nodes.length !== 1) return { image: "" };
+    const img = messageImages(nodes[0])[command.index];
+    return { image: img ? encodePhoto(img, 480000, command.edge) : "" };
+  }
+
+  function readTeams(panel, spec, media) {
     const messages = new Map();
     const duplicateIds = new Set();
     for (const node of matches(panel, spec.message)) {
@@ -925,7 +987,9 @@
       if (node.querySelector(spec.message)) continue;
       if (!id || !/^[A-Za-z0-9_:.+=%@~-]{1,240}$/.test(id)) continue;
       const messageText = body(content(messageBody(node, spec)), 4000);
-      if (!messageText) continue;
+      const images = (media || !messageText) ? messageImages(node) : [];
+      if (!messageText && !images.length) continue;
+      if (images.length) media?.set(id, images);
       if (messages.has(id)) {
         duplicateIds.add(id);
         continue;
@@ -959,6 +1023,8 @@
   }
 
   async function history(current, command, target) {
+    // Periodic checks must never open another conversation or move a user's reading position.
+    if (command.probe !== undefined) return readHistory(current, command, target);
     if (current.name !== "teams" || document.hasFocus() || !chatOffsets.has(command.id) ||
         blockedBySearch(current) || collect(current).has(command.id) || panelFor(current, target, null, true)) {
       return readHistory(current, command, target);
@@ -980,8 +1046,13 @@
   async function readHistory(current, command, target) {
     const { spec } = current;
     const teams = current.name === "teams";
-    const panel = await openTarget(current, command.id, target, teams);
-    const ensurePanel = () => panelFor(current, target, collect(current).get(command.id), teams) === panel;
+    // Recheck identity after asynchronous DOM work without extracting unrelated previews.
+    const currentPanel = () => panelFor(current, target, collect(current, null, command.id).get(command.id), teams);
+    const panel = command.probe !== undefined
+      ? currentPanel()
+      : await openTarget(current, command.id, target, teams);
+    if (!panel) throw new Error("A conversa não está aberta.");
+    const ensurePanel = () => currentPanel() === panel;
     if (current.name === "outlook") {
       if (command.before) return { messages: [], before: null };
       const mailBody = unique(panel, spec.mailBody);
@@ -995,20 +1066,79 @@
         before: null
       };
     }
+    const media = new Map();
+    let settled = true;
     let messages = await waitFor(() => {
       if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
       if (panel.matches('[aria-busy="true"]') || panel.querySelector(
         '[data-tid="message-pane-list-viewport"][aria-busy="true"],[role="log"][aria-busy="true"]'
       )) return null;
-      const loaded = readTeams(panel, spec);
+      if (!command.before) {
+        const viewport = unique(panel, spec.liveHistory) ?? unique(panel, spec.history);
+        if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 3) {
+          if (document.hasFocus() && (command.probe !== undefined || viewport.matches(spec.liveHistory))) {
+            throw new Error("O Teams está exibindo mensagens anteriores.");
+          }
+          viewport.scrollTop = viewport.scrollHeight;
+          settled = false;
+          return null;
+        }
+        // Virtualized lists may replace all rows after the first layout.
+        if (!settled) {
+          settled = true;
+          return null;
+        }
+      }
+      if (command.probe) {
+        const recent = matches(panel, spec.message).slice(-12);
+        const last = recent.at(-1);
+        if (last && messageId(last) === command.probe && recent.every(node =>
+          node.querySelector(spec.message) ||
+          messageImages(node).every(img => imageStates.get(img) === imageState(img))
+        )) return [];
+      }
+      media.clear();
+      const loaded = readTeams(panel, spec, media);
       return loaded.length ? loaded : null;
     }, 4000);
     if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
     if (!messages) throw new Error("O Teams ainda não apresentou mensagens identificáveis.");
-    if (!command.before) return page(messages, null, true, command.binding ? 80 : 25);
-    if (messages.findIndex(message => message.id === command.before) > 0) return page(messages, command.before);
+    const resultPage = (rows, before = null, hasEarlier = true, limit = 25) => {
+      const result = page(rows, before, hasEarlier, limit);
+      let remaining = 240000;
+      let attempts = 12;
+      for (let i = result.messages.length - 1; i >= 0; i--) {
+        const message = result.messages[i];
+        const images = media.get(message.id);
+        if (!images) continue;
+        message.inlineOnly = true;
+        message.expandable = images.some(img => Math.max(img.naturalWidth, img.naturalHeight) > 720);
+        message.images = images.map(img => {
+          imageStates.set(img, imageState(img));
+          const data = attempts-- > 0 ? encodePhoto(img, Math.min(64000, remaining)) : "";
+          remaining -= data.length;
+          return data;
+        });
+      }
+      return result;
+    };
+    if (!command.before) {
+      if (command.probe && !messages.length) {
+        return { messages: [], before: null, monitored: true };
+      }
+      if ([...media.values()].some(images => images.some(img => !img.complete))) {
+        await waitFor(() => !ensurePanel() ||
+          [...media.values()].every(images => images.every(img => img.complete)), 600);
+        if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+        media.clear();
+        messages = readTeams(panel, spec, media);
+        if (!messages.length) throw new Error("Histórico indisponível.");
+      }
+      return { ...resultPage(messages, null, true, command.binding ? 80 : 25), monitored: true };
+    }
+    if (messages.findIndex(message => message.id === command.before) > 0) return resultPage(messages, command.before);
     const history = unique(panel, spec.liveHistory) ?? unique(panel, spec.history);
-    if (!history) return page(messages, command.before, false);
+    if (!history) return resultPage(messages, command.before, false);
     const atEnd = history.scrollHeight - history.clientHeight - history.scrollTop <= 3;
     try {
       // A cursor restored from disk can precede the currently rendered window.
@@ -1018,15 +1148,19 @@
         history.scrollTop = 0;
         const more = await waitFor(() => {
           if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-          const loaded = readTeams(panel, spec);
+          media.clear();
+          const loaded = readTeams(panel, spec, media);
           return loaded.length && loaded[0].id !== first ? loaded : null;
         }, 1100);
         if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-        if (!more) return page(readTeams(panel, spec), command.before, false);
+        if (!more) {
+          media.clear();
+          return resultPage(readTeams(panel, spec, media), command.before, false);
+        }
         messages = more;
-        if (messages.findIndex(message => message.id === command.before) > 0) return page(messages, command.before);
+        if (messages.findIndex(message => message.id === command.before) > 0) return resultPage(messages, command.before);
       }
-      return page(messages, command.before);
+      return resultPage(messages, command.before);
     } finally {
       if (atEnd && ensurePanel()) history.scrollTop = history.scrollHeight;
     }
@@ -1108,6 +1242,7 @@
       const result = command.action === "search" ? await (current.name === "teams" && !current.fixture ?
         searchTeams(current, command.query) : search(current, command.query)) :
         command.action === "history" ? await history(current, command, target) :
+        command.action === "image" ? imageDetail(current, command, target) :
         await replyToTeams(current, command, target);
       return { ok: true, result };
     } catch (failure) {
@@ -1119,18 +1254,29 @@
     }
   }
 
-  api.runtime.onMessage.addListener((message, sender, reply) => {
+  function listener(message, sender, reply) {
     if (!message || sender.id !== api.runtime.id) return false;
-    if (message.central === "start") {
+    // Accept legacy envelopes until the worker restarts. New envelopes bypass
+    // the previous generation's listener, even if the page still contains it.
+    const action = message.central?.replace(/^v[23]:/, "");
+    if (action === "start") {
       start(message.name, message.binding, message.reset);
       reply({ ok: true, binding: active?.binding });
-    } else if (message.central === "stop") {
+    } else if (action === "stop") {
       stop();
       reply({ ok: true });
-    } else if (message.central === "command") {
+    } else if (action === "command") {
       void run(message.command).then(reply);
       return true;
     }
     return false;
-  });
+  }
+  api.runtime.onMessage.addListener(listener);
+  globalThis.CentralContentLoaded = {
+    revision: 3,
+    dispose() {
+      stop();
+      api.runtime.onMessage.removeListener(listener);
+    }
+  };
 })();

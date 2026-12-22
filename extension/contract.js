@@ -99,6 +99,13 @@
     }
     const target = parseId(command.id);
     if (!target) return "Destino inválido.";
+    if (command.action === "image") {
+      return target.source === "teams" && command.binding && typeof command.messageId === "string" &&
+        /^[A-Za-z0-9_:.+=%@~-]{1,240}$/.test(command.messageId) &&
+        Number.isInteger(command.index) && command.index >= 0 && command.index < 4 &&
+        Number.isInteger(command.edge) && command.edge >= 1 && command.edge <= 2048
+        ? null : "Imagem inválida.";
+    }
     if (command.action === "history") {
       if (command.before !== undefined && command.before !== null &&
           (typeof command.before !== "string" || command.before.length > 360)) {

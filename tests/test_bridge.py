@@ -15,12 +15,68 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from bridge.browser import BrowserError, BrowserRouter
-from bridge.protocol import read_frame, write_frame
+from bridge.inbox_items import sort_key
+from bridge.protocol import InvalidMessage, history_result, read_frame, write_frame
 from bridge.state import RETENTION_MS, State, digest, now_ms
 
 ROOT = Path(__file__).resolve().parents[1]
 TEAMS = "teams:chat-ficticio"
 OUTLOOK = "outlook:email-ficticio"
+
+
+class HistoryMediaTest(unittest.TestCase):
+    def test_legacy_link_art_is_dropped_without_removing_explicit_inline_photos(self):
+        link = {"id": "a", "text": "https://example.org", "author": "", "timestamp": 0, "own": False,
+                "images": ["/9j//9k="]}
+        self.assertNotIn("images", history_result({"messages": [link]})["messages"][0])
+        link["inlineOnly"] = True
+        self.assertEqual(history_result({"messages": [link]})["messages"][0], link)
+
+    def test_image_slots_are_bounded_and_do_not_accept_urls(self):
+        row = {"id": "a", "text": "", "author": "", "timestamp": 0, "own": False}
+        for images in ("x", ["https://example.org/photo"], ["YQ=="], [""] * 5, ["A" * 64001]):
+            with self.subTest(images_type=type(images)), self.assertRaises(InvalidMessage):
+                history_result({"messages": [dict(row, images=images)]})
+        self.assertEqual(history_result({"messages": [dict(row, images=[""])]})["messages"][0]["images"], [""])
+
+
+class InboxOrderTest(unittest.TestCase):
+    def test_chats_and_emails_share_one_timeline(self):
+        def item(key, timestamp=0, civil=None, folder=None, observed=1):
+            return {"id": key, "source": "outlook" if folder else "teams", "timestamp": timestamp, "context": folder,
+                    "observedAt": observed, "metadata": {"civilTime": civil, "folder": folder}}
+
+        def chat(key, local):
+            return item(key, int(datetime.fromisoformat(local).timestamp() * 1000))
+
+        items = [
+            chat("chat-old", "2026-12-21T10:00"), item("undated", observed=99),
+            item("mail-yesterday", civil="2026-12-21T18:00", folder="Archive"),
+            chat("chat-new", "2026-12-22T15:25"), item("mail-new", civil="2026-12-22T15:01", folder="Inbox"),
+            chat("chat-noon", "2026-12-22T12:10"), item("ancient", civil="0001-01-01T00:00", folder="Archive"),
+        ]
+        self.assertEqual([entry["id"] for entry in sorted(items, key=sort_key)], [
+            "chat-new", "mail-new", "chat-noon", "mail-yesterday", "chat-old", "ancient", "undated"])
+
+
+    def test_chats_without_time_follow_the_order_of_the_teams_list(self):
+        state = State(":memory:")
+        self.addCleanup(state.db.close)
+
+        def show(*names):
+            state.record_snapshot("teams", [
+                {"id": f"teams:{name}", "source": "teams", "title": name, "preview": "", "timestamp": time_of.get(name, 0),
+                 "eventKey": None, "metadata": {}} for name in names
+            ], mode="monitor", context="teams:chats", binding="b")
+            return [item["title"] for item in state.inbox(0)["items"]]
+
+        time_of = {"dated": now_ms()}
+        self.assertEqual(show("c", "a", "dated", "b"), ["dated", "c", "a", "b"])
+        settled = [item["observedAt"] for item in state.inbox(0)["items"]]
+        time.sleep(0.01)
+        show("c", "a", "dated", "b")
+        self.assertEqual([item["observedAt"] for item in state.inbox(0)["items"]], settled)
+        self.assertEqual(show("b", "c", "dated", "a"), ["dated", "b", "c", "a"])
 
 
 class BridgeTest(unittest.TestCase):
@@ -399,16 +455,18 @@ class BridgeTest(unittest.TestCase):
         before = self.until(pull, lambda value: value["sourceDetails"]["outlook"]["state"] == "frozen")
         self.assertIn("refresh", before["capabilities"])
         self.assertEqual(self.request("/v1/refresh", {"bindings": bindings})[0], 401)
+        self.assertEqual(self.request("/v1/refresh", {"bindings": bindings, "automatic": 1}, token)[0], 400)
         self.assertEqual(self.request("/v1/refresh", {"bindings": {"other": "invalid"}}, token)[0], 400)
         self.assertEqual(self.request("/v1/refresh", {"source": "teams"}, token),
                          (200, {"sources": {"teams": {"ok": False}}}))
         self.assertEqual(self.request("/v1/refresh", {"source": "teams", "bindings": {"teams": "stale"}}, token),
                          (200, {"sources": {"teams": {"ok": False}}}))
         self.assertEqual(
-            self.request("/v1/refresh", {"bindings": bindings}, token),
+            self.request("/v1/refresh", {"bindings": bindings, "automatic": True}, token),
             (200, {"sources": {"teams": {"ok": True}, "outlook": {"ok": False}}}),
         )
         self.assertEqual({command["source"] for command in commands}, {"teams", "outlook"})
+        self.assertTrue(all(command["automatic"] is True for command in commands))
         after = self.request(f"/v1/inbox?after={before['cursor']}", token=token)[1]
         self.assertEqual(after["items"][0]["preview"], "Atualizado")
         self.assertEqual(after["updates"], {"teams": 0, "outlook": 0})

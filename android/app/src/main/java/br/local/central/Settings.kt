@@ -17,6 +17,17 @@ data class StoredReply(val itemId: String, val requestId: String)
 
 class Settings(context: Context) {
     private val preferences = context.getSharedPreferences("central", Context.MODE_PRIVATE)
+    // Choices about the app itself outlive a pairing.
+    private val choices = context.getSharedPreferences("choices", Context.MODE_PRIVATE)
+
+    internal var hiddenServices: Set<AppService>
+        get() = choices.getStringSet("hiddenServices", null).orEmpty()
+            .mapNotNullTo(mutableSetOf()) { name -> AppService.entries.find { it.name == name } }
+        set(value) { choices.edit().putStringSet("hiddenServices", value.mapTo(mutableSetOf()) { it.name }).apply() }
+
+    var lock: Boolean
+        get() = choices.getBoolean("lock", false)
+        set(value) { check(choices.edit().putBoolean("lock", value).commit()) }
 
     var enabled: Boolean
         get() = preferences.getBoolean("enabled", false)
@@ -115,21 +126,20 @@ class Settings(context: Context) {
         }
     }
 
-    private fun seal(raw: String): String {
+    internal fun seal(raw: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         return encode(cipher.iv) + "." + encode(cipher.doFinal(raw.toByteArray(Charsets.UTF_8)))
     }
 
-    private fun readSecret(name: String): String? = preferences.getString(name, null)?.let { stored ->
-        runCatching {
-            val (iv, encrypted) = stored.split(".", limit = 2)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(),
-                GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
-            cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8)
-        }.getOrNull()
-    }
+    private fun readSecret(name: String): String? = preferences.getString(name, null)?.let(::unseal)
+
+    internal fun unseal(stored: String): String? = runCatching {
+        val (iv, encrypted) = stored.split(".", limit = 2)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)))
+        cipher.doFinal(Base64.decode(encrypted, Base64.NO_WRAP)).toString(Charsets.UTF_8)
+    }.getOrNull()
 
     private fun encode(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
 

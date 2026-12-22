@@ -19,6 +19,10 @@ data class ItemMetadata(
     val categories: List<String> = emptyList(),
 )
 
+internal enum class Period(val label: Int, val days: Long?) {
+    Any(R.string.inbox_period_any, null), Today(R.string.chat_today, 1), Week(R.string.inbox_period_week, 7), Month(R.string.inbox_period_month, 30)
+}
+
 data class InboxFilters(
     val query: String = "",
     val source: Source? = null,
@@ -32,9 +36,17 @@ data class InboxFilters(
     val category: String? = null,
     val from: LocalDate? = null,
     val to: LocalDate? = null,
-    val observed: Boolean = false,
 ) {
     val advanced: Boolean get() = copy(query = "", source = null) != InboxFilters()
+    /** Uses a filter from the second part of the sheet. */
+    val detailed: Boolean get() = readState != null || flagged != null || muted != null || hasAttachment != null ||
+        importance != null || category != null
+
+    internal fun within(period: Period, today: LocalDate) =
+        copy(from = period.days?.let { today.minusDays(it - 1) }, to = null)
+
+    /** Null when the dates were typed by hand. */
+    internal fun period(today: LocalDate): Period? = Period.entries.firstOrNull { within(it, today) == this }
 
     internal fun asRequest(cursor: String?, zone: ZoneId = ZoneId.systemDefault()) = asJson().apply {
         put("limit", 40)
@@ -57,7 +69,6 @@ data class InboxFilters(
         put("category", category)
         put("from", from?.toString())
         put("to", to?.toString())
-        put("sort", "observed".takeIf { observed })
     }
 
     companion object {
@@ -68,7 +79,6 @@ data class InboxFilters(
             muted = json.opt("muted") as? Boolean, hasAttachment = json.opt("hasAttachment") as? Boolean,
             importance = json.stringOrNull("importance"), category = json.stringOrNull("category"),
             from = json.stringOrNull("from")?.let(LocalDate::parse), to = json.stringOrNull("to")?.let(LocalDate::parse),
-            observed = json.optString("sort") == "observed",
         )
     }
 }

@@ -43,7 +43,7 @@ test("a frozen Outlook tab can wake only with ready search proof for its binding
         if (id === outlookTab.id) setTimeout(() => { outlookTab.frozen = false; }, 30);
       },
       sendMessage: async (_, message) => {
-        if (message.central === "start") return { binding: message.binding };
+        if (message.central === "v3:start") return { binding: message.binding };
         assert.equal(outlookTab.active, true);
         assert.equal(outlookTab.frozen, false);
         return { ok: true, result: { items: [], partial: false } };
@@ -121,9 +121,9 @@ test("a lost Teams listener reconnects once on the same tab without activation o
       onRemoved: event(), onUpdated: event(), get: async () => tab,
       sendMessage: async (id, message) => {
         assert.equal(id, tab.id);
-        if (message.central === "command") attempts++;
+        if (message.central === "v3:command") attempts++;
         if (!attached) throw new Error("Receiving end does not exist");
-        if (message.central === "start") return { binding: binding.id };
+        if (message.central === "v3:start") return { binding: binding.id };
         return { ok: true, result: { messages: [] } };
       }
     }
@@ -145,4 +145,63 @@ test("a lost Teams listener reconnects once on the same tab without activation o
   assert.equal(posts.at(-1).result.state, "uncertain");
   assert.equal(attempts, 3);
   assert.equal(injections, 1);
+});
+
+test("replaces legacy readers in place and restores only discarded bound tabs", async () => {
+  const url = "https://teams.cloud.microsoft/v2/";
+  const tab = { id: 4, url, windowId: 2, active: false, status: "complete" };
+  const binding = { id: "team", tabId: 4, origin: new URL(url).origin, name: "teams" };
+  const posts = [];
+  const bridge = { onMessage: event(), onDisconnect: event(), postMessage: value => posts.push(value) };
+  const actions = [];
+  let currentReader = false;
+  const api = {
+    alarms: { create() {}, onAlarm: event() },
+    runtime: { id: "fixture", onMessage: event(), connectNative: () => bridge },
+    storage: { session: { get: async () => ({ selection: { enabled: true, sources: { teams: binding } } }) } },
+    scripting: { executeScript: async ({ target }) => {
+      assert.equal(target.tabId, tab.id);
+      actions.push("inject");
+      currentReader = true;
+    } },
+    windows: { get: async () => ({ focused: true }) },
+    tabs: {
+      onRemoved: event(), onUpdated: event(), get: async () => ({ ...tab }),
+      reload: async id => {
+        assert.equal(id, tab.id);
+        assert(tab.discarded);
+        actions.push("restore");
+        tab.discarded = false;
+        currentReader = false;
+      },
+      sendMessage: async (_, message) => {
+        if (message.central === "stop") actions.push("stop");
+        if (message.central === "v3:start" && currentReader) return { binding: binding.id };
+        if (message.central === "v3:command" && currentReader) return { ok: true };
+      }
+    }
+  };
+  const request = { type: "command", requestId: "test", action: "refresh", source: "teams", automatic: true, binding: binding.id };
+  const context = vm.createContext({ browser: api, CentralConfig: { fixtureAllowed: false }, URL, setTimeout, request });
+  for (const file of ["contract.js", "background.js"]) {
+    vm.runInContext(await readFile(new URL(`../${file}`, import.meta.url), "utf8"), context);
+  }
+  await vm.runInContext("mutation", context);
+  const refresh = () => vm.runInContext("command(port, request)", context);
+  await refresh();
+  assert.equal(posts.at(-1).ok, true);
+  assert.deepEqual(actions, ["stop", "inject"]);
+  tab.frozen = true;
+  await refresh();
+  assert.equal(posts.at(-1).ok, false);
+  tab.frozen = false;
+  tab.discarded = true;
+  tab.url = "https://example.org/";
+  await refresh();
+  assert.equal(posts.at(-1).ok, false);
+  assert.deepEqual(actions, ["stop", "inject"]);
+  tab.url = url;
+  await refresh();
+  assert.equal(posts.at(-1).ok, true);
+  assert.deepEqual(actions, ["stop", "inject", "restore", "stop", "inject"]);
 });

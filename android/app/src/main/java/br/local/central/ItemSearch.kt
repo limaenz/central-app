@@ -23,11 +23,14 @@ private fun List<String>.matchFields(vararg fields: String): Boolean {
 internal fun visibleInbox(items: List<InboxItem>, source: Source?, query: String): List<InboxItem> =
     visibleInbox(items, InboxFilters(source = source, query = query))
 
-private val recency = compareByDescending<InboxItem> { it.timestamp.coerceAtLeast(0L) }
-    .thenByDescending { it.metadata.civilTime != null }
-    .thenBy { if (it.timestamp <= 0L && it.metadata.civilTime != null) it.context.orEmpty() else "" }
-    .thenByDescending { it.metadata.civilTime }
-    .thenByDescending { it.observedAt }
+/** When it happened, or null. Outlook may only tell a wall clock time, without a zone. */
+private fun InboxItem.moment(zone: ZoneId): Long? = timestamp.takeIf { it > 0L }
+    ?: metadata.civilTime?.atZone(zone)?.toInstant()?.toEpochMilli()
+
+/** Newest first across sources and folders. Items without a known time come last. */
+internal fun List<InboxItem>.newestFirst(zone: ZoneId = ZoneId.systemDefault()): List<InboxItem> =
+    map { it to it.moment(zone) }.sortedWith(compareByDescending<Pair<InboxItem, Long?>, Long?>(nullsFirst()) { it.second }
+        .thenByDescending { it.first.observedAt }).map { it.first }
 
 internal fun visibleInbox(items: List<InboxItem>, filters: InboxFilters, zone: ZoneId = ZoneId.systemDefault()): List<InboxItem> {
     val terms = searchTerms(filters.query)
@@ -49,11 +52,12 @@ internal fun visibleInbox(items: List<InboxItem>, filters: InboxFilters, zone: Z
         }
         terms.matchFields(item.title, item.preview, metadata.sender.orEmpty(), metadata.folder.orEmpty(),
             metadata.section.orEmpty(), metadata.categories.joinToString(" "))
-    }.sortedWith(if (filters.observed) compareByDescending<InboxItem> { it.observedAt }.then(recency) else recency).toList()
+    }.toList().newestFirst(zone)
 }
 
 // Sort once for a history snapshot. Equal timestamps retain the native order.
-internal fun orderedMessages(messages: List<Message>) = messages.sortedBy { it.timestamp.coerceAtLeast(0L) }
+internal fun orderedMessages(messages: List<Message>) = // A missing timestamp does not mean the message predates the conversation.
+    if (messages.any { it.timestamp <= 0L }) messages else messages.sortedBy { it.timestamp }
 
 // Construct only while searching. Indexes refer to the displayed order (newest first).
 internal class MessageSearch(messages: List<Message>) {

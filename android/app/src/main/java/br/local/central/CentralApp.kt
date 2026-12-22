@@ -1,6 +1,9 @@
 package br.local.central
 
+import android.net.Network
+import android.net.ConnectivityManager
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -27,6 +30,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +46,7 @@ data class Detail(
     val before: String? = null,
     val loading: Boolean = true,
     val cached: Boolean = false,
+    val monitored: Boolean = false,
     @get:StringRes val error: Int? = null,
 )
 data class ReplyView(
@@ -53,6 +59,7 @@ data class ReplyView(
 }
 
 data class CentralState(
+    val power: Power = Power.Off,
     val pairing: Paired? = null,
     val editingPairing: Boolean = false,
     val pairingBusy: Boolean = false,
@@ -74,9 +81,23 @@ data class CentralState(
     val sending: Boolean = false,
     val reply: ReplyView? = null,
     val drafts: Map<String, String> = emptyMap(),
-)
+    val hiddenServices: Set<AppService> = emptySet(),
+) {
+    /** The mail and chat services this person uses. */
+    val services: List<Source> get() = Source.entries.filter { source -> hiddenServices.none { it.source == source } }
+}
+
+/** One of the two sources always stays, so a paired inbox never ends up without content. */
+internal fun Set<AppService>.toggled(service: AppService): Set<AppService> = when {
+    service in this -> this - service
+    service.source != null && any { it.source != null } -> this
+    else -> this + service
+}
 
 internal const val DraftLimit = 2_000
+
+internal fun String.ellipsis(limit: Int): String =
+    if (length <= limit) this else take(limit).dropLastWhile { it.isHighSurrogate() }.trimEnd() + "…"
 
 internal fun CentralState.withDraft(id: String, text: String): CentralState {
     val draft = text.take(DraftLimit).dropLastWhile { it.isHighSurrogate() }
@@ -108,19 +129,36 @@ class Central(private val app: Application) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val changes = MutableStateFlow(CentralState(
         pairing = settings.pairing(),
-        connection = if (settings.enabled) Connection.Connecting else Connection.Paused,
         bindings = settings.sourceBindings,
         savedInboxViews = settings.savedInboxViews,
+        hiddenServices = settings.hiddenServices,
         reply = settings.pending?.let {
             ReplyView(it.itemId, ReplyResult(Delivery.Uncertain, null), R.string.reply_waiting_confirmation)
         },
     ))
     val state = changes.asStateFlow()
 
+    internal val lock = AppLock(app, settings)
+
+    /** The person turned the connection on. The copy on disk only tells a service that Android restarts what it was doing. */
+    private var enabled = false
+        set(value) {
+            field = value
+            if (settings.enabled != value) settings.enabled = value
+        }
+
+    /** T3 Code keeps its own server, credential and connection, and follows the same switch. */
+    internal val work = Work(app, settings, {
+        changes.value.run { power != Power.Off && AppService.Code !in hiddenServices }
+    }) {
+        enabled && changes.value.pairing != null
+    }
+
     private var current
         get() = changes.value
         set(value) { changes.value = value }
 
+    private var starting: Job? = null
     private var sync: Job? = null
     private var refresh: Job? = null
     private val inboxSync = Mutex()
@@ -131,7 +169,8 @@ class Central(private val app: Application) {
     private var historyId = settings.historyId
     private var foreground = false
     private val wakeSync = Channel<Unit>(Channel.CONFLATED)
-    private var recoverAfter = 0L
+    private val recovery = SourceRecovery()
+    private var probeAfter = 0L
     private var retries = 0
     private var view: Job? = null
     private var send: Job? = null
@@ -139,6 +178,15 @@ class Central(private val app: Application) {
     private var pollingFailures = 0
 
     init {
+        // With nothing paired there is nothing to turn on, and the person needs the pairing screens.
+        if (current.pairing == null && work.state.value.link == null) current = current.copy(power = Power.On)
+        // A network that comes back is worth a try right away, not at the end of the wait.
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                wakeSync.trySend(Unit)
+                work.onNetwork()
+            }
+        })
         val binding = current.bindings[Source.Teams]
         val id = historyId
         if (id != null && binding != null && current.pairing != null) scope.launch {
@@ -201,8 +249,22 @@ class Central(private val app: Application) {
         }
     }
 
+    internal fun toggleService(service: AppService) {
+        val hidden = current.hiddenServices.toggled(service)
+        if (hidden == current.hiddenServices) return
+        settings.hiddenServices = hidden
+        current = current.copy(hiddenServices = hidden)
+        if (service == AppService.Code) work.onVisibility()
+    }
+
+    fun showWork(thread: String) {
+        close()
+        work.openFromNotification(thread)
+    }
+
     fun onBackground() {
         foreground = false
+        work.onBackground()
     }
 
     fun pair(rawUrl: String, rawCode: String, tailscale: Boolean) {
@@ -236,7 +298,7 @@ class Central(private val app: Application) {
                 stopTasks()
                 notificationItem = null
                 app.getSystemService(NotificationManager::class.java).cancel(ALERT)
-                current = CentralState(pairing = Paired(endpoint, token))
+                current = CentralState(Power.On, Paired(endpoint, token), hiddenServices = current.hiddenServices)
                 connect(startVpn = false)
             } catch (error: CancellationException) {
                 throw error
@@ -283,6 +345,31 @@ class Central(private val app: Application) {
         error("Pareamento indisponível")
     }
 
+    /** The one button. It opens every connection, and the app appears when they are ready. */
+    fun start() {
+        if (current.power != Power.Off) return
+        current = current.copy(power = Power.Starting, connectionMessage = null)
+        connect()
+        work.onVisibility()
+        starting = scope.launch {
+            // A server that takes long keeps trying behind the app, where the saved chats can be read.
+            val network = app.getSystemService(ConnectivityManager::class.java).activeNetwork != null
+            withTimeoutOrNull(if (network) 12_000 else 800) { combine(state, work.state, ::settled).first { it } }
+            current = current.copy(power = Power.On)
+        }
+    }
+
+    /** Android restarted the service of a connection the person had left on. A phone restart does not come here. */
+    fun resume(): Boolean {
+        if (!settings.enabled || current.pairing == null) return false
+        if (!enabled) {
+            enabled = true
+            lock.close()
+            current = current.copy(power = Power.On, connection = Connection.Connecting, connectionMessage = null)
+        }
+        return true
+    }
+
     fun connect(startVpn: Boolean = true) {
         val pairing = current.pairing ?: return
         if (current.connection == Connection.InvalidPairing) return
@@ -293,7 +380,7 @@ class Central(private val app: Application) {
         }
         if (sync?.isActive == true && current.connection != Connection.Unreachable) return
         pollingFailures = 0
-        settings.enabled = true
+        enabled = true
         current = current.copy(connection = Connection.Connecting, connectionMessage = null)
         if (startVpn && pairing.endpoint.tailscale) requestVpn(true)
         try {
@@ -306,10 +393,15 @@ class Central(private val app: Application) {
 
     fun resumeIfEnabled() {
         foreground = true
+        work.onForeground()
+        if (current.power == Power.Off) {
+            app.getSystemService(NotificationManager::class.java).cancelAll()
+            return
+        }
         retries = 0
-        if (settings.enabled && sync?.isActive != true && current.pairing != null) {
+        if (enabled && sync?.isActive != true && current.pairing != null) {
             connect(startVpn = false)
-        } else if (settings.enabled) {
+        } else if (enabled) {
             wakeSync.trySend(Unit)
             val active = current.detail
             if (current.connection == Connection.Connected && active != null && !active.loading &&
@@ -319,13 +411,21 @@ class Central(private val app: Application) {
         }
     }
 
+    /** Turns everything off, T3 Code included. */
     fun disconnect() {
-        settings.enabled = false
+        starting?.cancel()
+        pause()
+        current = current.copy(power = Power.Off)
+        work.onVisibility()
+    }
+
+    private fun pause() {
+        enabled = false
         stopTasks()
         app.stopService(Intent(app, ConnectionService::class.java))
         val tailscale = current.pairing?.endpoint?.tailscale == true && hasTailscale()
         if (tailscale) requestVpn(false)
-        app.getSystemService(NotificationManager::class.java).cancelAll()
+        app.getSystemService(NotificationManager::class.java).cancel(ALERT)
         notificationItem = null
         val detail = current.detail?.copy(loading = false)
         val paused = settings.pending?.let {
@@ -338,28 +438,29 @@ class Central(private val app: Application) {
     }
 
     fun forget() {
-        disconnect()
+        pause()
         clearHistory()
         settings.erasePairing()
-        current = CentralState()
+        current = CentralState(Power.On, hiddenServices = current.hiddenServices)
     }
 
     fun onServiceStart() {
-        if (!settings.enabled || sync?.isActive == true) return
+        work.onService()
+        if (!enabled || sync?.isActive == true) return
         val pairing = current.pairing ?: return
         val bridge = Bridge(pairing.endpoint, pairing.token)
         sync = scope.launch {
-            while (isActive && settings.enabled && current.pairing == pairing) {
+            while (isActive && enabled && current.pairing == pairing) {
                 try {
                     syncInbox(pairing, bridge)
-                    if (!settings.enabled) break
+                    if (!enabled) break
                     try { checkReply(bridge) } catch (error: CancellationException) { throw error }
                     catch (_: Exception) { /* The original operation stays pending for a later check. */ }
                     pollingFailures = 0
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (!settings.enabled) break
+                    if (!enabled) break
                     if (error is BridgeError && error.status == 401) {
                         invalidatePairing()
                         break
@@ -372,7 +473,7 @@ class Central(private val app: Application) {
                     }
                 }
                 val interval = when {
-                    current.connection == Connection.Connecting -> 2_000L
+                    current.connection == Connection.Connecting || current.power == Power.Starting -> 2_000L
                     !foreground && current.connection == Connection.Unreachable -> 60_000L
                     !foreground && current.reply?.unresolved != true -> 20_000L
                     else -> 8_000L
@@ -382,18 +483,18 @@ class Central(private val app: Application) {
         }
     }
 
-    fun refreshSources(source: Source?) {
+    fun refreshSources(source: Source?, automatic: Boolean = false) {
         val pairing = current.pairing ?: return
-        if (current.refreshing || current.connection != Connection.Connected || "refresh" !in current.capabilities) return
+        if (current.refreshing || refresh?.isActive == true || current.connection != Connection.Connected || "refresh" !in current.capabilities) return
         val bindings = current.bindings
         val bindingRevision = current.bindingRevision
         val bridge = Bridge(pairing.endpoint, pairing.token)
-        current = current.copy(refreshing = true, refreshMessage = null)
+        if (!automatic) current = current.copy(refreshing = true, refreshMessage = null)
         refresh = scope.launch {
             try {
-                val results = bridge.refresh(source, bindings)
+                val results = bridge.refresh(source, bindings, automatic)
                 syncInbox(pairing, bridge)
-                if (settings.enabled && current.pairing == pairing && current.bindingRevision == bindingRevision) {
+                if (!automatic && enabled && current.pairing == pairing && current.bindingRevision == bindingRevision) {
                     val message = when {
                         results.values.all { it } -> R.string.inbox_refresh_success
                         results.values.any { it } -> R.string.inbox_refresh_partial
@@ -404,7 +505,7 @@ class Central(private val app: Application) {
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                if (current.pairing == pairing && current.bindingRevision == bindingRevision) {
+                if (!automatic && current.pairing == pairing && current.bindingRevision == bindingRevision) {
                     current = current.copy(refreshMessage = R.string.inbox_refresh_failed)
                 }
             } finally {
@@ -414,22 +515,22 @@ class Central(private val app: Application) {
     }
 
     private suspend fun syncInbox(pairing: Paired, bridge: Bridge) = inboxSync.withLock {
-        if (!settings.enabled || current.pairing != pairing) return@withLock
+        if (!enabled || current.pairing != pairing) return@withLock
         val page = bridge.inbox(settings.cursor)
-        if (settings.enabled && current.pairing == pairing) acceptPage(page)
+        if (enabled && current.pairing == pairing) acceptPage(page)
     }
 
     fun onServiceStop() {
         sync?.cancel()
         sync = null
-        if (settings.enabled && current.connection != Connection.InvalidPairing) {
+        if (enabled && current.connection != Connection.InvalidPairing) {
             current = current.copy(connection = Connection.Unreachable,
                 connectionMessage = R.string.connection_interrupted)
         }
     }
 
     private fun invalidatePairing() {
-        settings.enabled = false
+        enabled = false
         stopTasks()
         clearHistory()
         notificationItem = null
@@ -473,8 +574,9 @@ class Central(private val app: Application) {
         current = current.copy(connection = Connection.Connected, connectionMessage = null,
             items = items, sources = page.sources, sourceDetails = page.sourceDetails,
             capabilities = page.capabilities, bindings = mergedBindings, checkedAt = System.currentTimeMillis())
-        if (!bindingChanged && settings.hasSynced && (page.teams > 0 || page.outlook > 0)) {
-            val item = inboxItems.find { it.id == page.itemId && it.binding == page.itemBinding }
+        // What arrived while the app was off is already on the screen that opens now.
+        if (current.power == Power.On && !bindingChanged && settings.hasSynced && page.newIn(current.services).isNotEmpty()) {
+            val item = inboxItems.find { it.id == page.itemId && it.binding == page.itemBinding && it.source in current.services }
             if (item == null || current.detail?.item?.id != item.id) {
                 sendNotification(page, item)
             }
@@ -485,21 +587,29 @@ class Central(private val app: Application) {
             inboxItems.find { it.id == id && it.binding == binding }?.let(::open)
         }
         val active = current.detail
+        if (foreground && refresh?.isActive != true && view?.isActive != true && !current.sending &&
+            current.reply?.unresolved != true && !bindingChanged) {
+            recovery.next(page.copy(sourceDetails = page.sourceDetails.filterKeys { it in current.services }), active?.item?.source, SystemClock.elapsedRealtime())?.let {
+                refreshSources(it, automatic = true)
+            }
+        }
         if (active != null && active.item.source == Source.Teams) {
             val item = inboxItems.find { it.id == active.item.id && it.binding == active.item.binding } ?: active.item
-            if (!foreground || active.loading) return
+            if (!foreground || active.loading || view?.isActive == true || current.sending) return
             if (item != active.item) current = current.copy(detail = active.copy(item = item))
-            if (page.sources[Source.Teams] in setOf("stale", "unavailable") && teamsBinding != null &&
-                "refresh" in page.capabilities && !current.refreshing && SystemClock.elapsedRealtime() >= recoverAfter) {
-                recoverAfter = SystemClock.elapsedRealtime() + 60_000L
-                refreshSources(Source.Teams)
-            } else if (active.needsSync(previous, page)) {
+            if (active.needsSync(previous, page)) {
                 retries = 0
                 loadHistory(item)
             } else if (active.error == R.string.chat_sync_paused && page.sources[Source.Teams] == "ready" &&
-                retries < 2 && inboxItems.any { it.id == item.id }) {
+                (retries < 2 || SystemClock.elapsedRealtime() >= probeAfter) &&
+                inboxItems.any { it.id == item.id && it.binding == item.binding }) {
                 retries++
                 loadHistory(item)
+            } else if (active.monitored && active.error == null && page.sources[Source.Teams] == "ready" &&
+                !current.refreshing && SystemClock.elapsedRealtime() >= probeAfter) {
+                // Reuse the foreground inbox tick. An unchanged tail costs no message payload.
+                val latest = active.messages.lastOrNull() ?: return
+                loadHistory(item, probe = latest.id)
             }
         } else if (active != null && !active.loading && previous.connection != Connection.Connected &&
             active.error == R.string.connection_needed) {
@@ -532,7 +642,7 @@ class Central(private val app: Application) {
                 }
                 loadHistory(item)
             }
-        } else if (detail.loading) loadHistory(item)
+        } else loadHistory(item)
     }
 
     fun close() {
@@ -573,7 +683,7 @@ class Central(private val app: Application) {
         }
     }
 
-    private fun loadHistory(item: InboxItem, before: String? = null) {
+    private fun loadHistory(item: InboxItem, before: String? = null, probe: String? = null) {
         val details = current.detail ?: return
         val pairing = current.pairing ?: return
         val teams = item.source == Source.Teams
@@ -583,14 +693,22 @@ class Central(private val app: Application) {
                 error = if (teams) R.string.chat_sync_paused else R.string.connection_needed))
             return
         }
-        current = current.copy(detail = details.copy(loading = true, error = null))
+        if (probe == null) current = current.copy(detail = details.copy(loading = true, error = null))
+        probeAfter = SystemClock.elapsedRealtime() + if (retries >= 2) 120_000L else 24_000L
         view = scope.launch {
             try {
-                val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before, item.binding)
+                val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before, item.binding, probe)
                 val active = current.detail?.takeIf { it.item.id == item.id && it.item.binding == item.binding }
                     ?: return@launch
+                if (probe != null && page.messages.isEmpty()) {
+                    if (page.monitored && active.cached && active.messages.lastOrNull()?.id == probe) {
+                        current = current.copy(detail = active.copy(cached = false))
+                    }
+                    return@launch
+                }
                 val loaded = active.withPage(page, older = before != null)
                 retries = 0
+                probeAfter = SystemClock.elapsedRealtime() + 24_000L
                 saveHistory(loaded)
                 current = current.copy(detail = loaded)
             } catch (error: CancellationException) {
@@ -607,6 +725,10 @@ class Central(private val app: Application) {
                     close()
                     return@launch
                 }
+                if (probe != null) {
+                    current = current.copy(detail = active.copy(cached = true))
+                    return@launch
+                }
                 val temporary = when (error) {
                     is BridgeError -> error.code == "browser_unavailable" ||
                         (error.code == "item_unknown" && active.messages.isNotEmpty())
@@ -619,18 +741,45 @@ class Central(private val app: Application) {
         }
     }
 
+    // Only the viewer owns the larger bitmap. Never save it in the offline history.
+    suspend fun imageDetail(item: InboxItem, message: Message, index: Int, edge: Int): String? {
+        val pairing = current.pairing ?: return null
+        val binding = item.binding ?: return null
+        fun stillOpen() = current.pairing == pairing && current.connection == Connection.Connected &&
+            current.sources[Source.Teams] == "ready" && current.detail?.let { detail ->
+                detail.item.id == item.id && detail.item.binding == binding &&
+                    detail.messages.any { it.id == message.id && it.images == message.images }
+            } == true
+        if (!message.expandable || item.source != Source.Teams || current.sending || !stillOpen()) return null
+        return try {
+            val data = Bridge(pairing.endpoint, pairing.token).image(item.id, binding, message.id, index, edge)
+            data?.takeIf { stillOpen() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null // A switched tab or offline bridge leaves the existing preview usable.
+        }
+    }
+
     fun draft(item: InboxItem, text: String) {
         current = current.withDraft(item.id, text)
     }
 
-    fun sendReply(item: InboxItem) {
+    /** The only way to write in Teams. The person sees who receives what, and proves who they are. */
+    fun sendReply(activity: Activity, item: InboxItem) {
+        val text = current.drafts[item.id]?.trim().orEmpty()
+        if (text.isEmpty() || current.sending || settings.pending != null) return
+        lock.verify(activity, activity.getString(R.string.reply_confirm, item.title), text.ellipsis(300)) { deliver(item, text) }
+    }
+
+    private fun deliver(item: InboxItem, text: String) {
         val pairing = current.pairing ?: return
         if (item.source != Source.Teams || current.connection != Connection.Connected || current.pairingBusy ||
             current.sending || settings.pending != null) return
         val knownBinding = settings.sourceBindings[item.source]
         if (knownBinding != null && item.binding != knownBinding) return
-        val text = current.drafts[item.id]?.trim().orEmpty()
-        if (text.isEmpty()) return
+        // What leaves is what was approved.
+        if (current.drafts[item.id]?.trim() != text) return
         val request = StoredReply(item.id, UUID.randomUUID().toString())
         settings.pending = request
         current = current.copy(sending = true, reply = ReplyView(item.id, ReplyResult(Delivery.Pending, null)))
@@ -683,6 +832,7 @@ class Central(private val app: Application) {
     }
 
     private fun stopTasks() {
+        recovery.clear()
         sync?.cancel()
         sync = null
         refresh?.cancel()
@@ -706,13 +856,13 @@ class Central(private val app: Application) {
     }
 
     private fun sendNotification(page: InboxPage, item: InboxItem?) {
-        if (!settings.enabled) return
+        if (!enabled) return
         if (Build.VERSION.SDK_INT >= 33 &&
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             return
-        val counts = buildList {
-            if (page.teams > 0) add(app.getString(R.string.notification_teams_count, page.teams))
-            if (page.outlook > 0) add(app.getString(R.string.notification_outlook_count, page.outlook))
+        val counts = page.newIn(current.services).map { (source, count) ->
+            app.getString(if (source == Source.Teams) R.string.notification_teams_count
+                else R.string.notification_outlook_count, count)
         }.joinToString(" · ")
         val launch = Intent(app, NotificationEntryActivity::class.java).apply {
             item?.let { putExtra("item", it.id); putExtra("binding", it.binding) }
@@ -751,6 +901,8 @@ private fun describe(error: Exception): Int = when (error) {
         else -> when (error.status) {
             401 -> R.string.error_authorization
             429 -> R.string.error_rate_limit
+            // The private network answers, but nothing listens behind it.
+            502, 503, 504 -> R.string.error_bridge_off
             else -> R.string.error_computer_rejected
         }
     }
@@ -763,9 +915,22 @@ class ConnectionService : Service() {
     private val central: Central get() = (application as CentralApp).central
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        showConnectionNotification()
+        if (intent?.action == OFF) {
+            central.disconnect()
+            return START_NOT_STICKY
+        }
+        if (intent == null && !central.resume()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Android may refuse a service it restarts by itself. The app then waits for the next opening.
+        if (runCatching(::showConnectionNotification).isFailure) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         central.onServiceStart()
-        return START_NOT_STICKY
+        // After a crash or a lack of memory a connection left on comes back alone.
+        return START_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -783,10 +948,14 @@ class ConnectionService : Service() {
             .setContentText(getString(R.string.notification_connection))
             .setContentIntent(launch)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, getString(R.string.disconnect), PendingIntent.getService(this, 2,
+                Intent(this, ConnectionService::class.java).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)).build())
             .build())
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private companion object { const val OFF = "off" }
 
     override fun onDestroy() {
         central.onServiceStop()

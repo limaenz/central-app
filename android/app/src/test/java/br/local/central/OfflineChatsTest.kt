@@ -35,6 +35,13 @@ class OfflineChatsTest {
         assertTrue(dir.listFiles()!!.isEmpty())
     }
 
+    @Test fun imageOnlyMessagesAndUnavailableSlotsSurviveColdOpen() {
+        val dir = temp.newFolder()
+        val images = HistoryPage(listOf(Message("photo", "", "", 1L, false, listOf("/9j/test", ""))), null)
+        OfflineChats(dir, { key }).savePage(scope, chat, images)
+        assertEquals(images, OfflineChats(dir, { key }).page(scope, chat))
+    }
+
     @Test fun corruptedPagesDoNotHideTheIndexOrOtherChats() {
         val dir = temp.newFolder()
         val cold = OfflineChats(dir, { key })

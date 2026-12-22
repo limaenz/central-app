@@ -69,9 +69,12 @@ function stoppedError() {
 }
 
 async function attach(binding, reset) {
-  const message = { central: "start", name: binding.name, binding: binding.id, reset };
+  const message = { central: "v3:start", name: binding.name, binding: binding.id, reset };
   const existing = await api.tabs.sendMessage(binding.tabId, message, { frameId: 0 }).catch(() => null);
   if (existing?.binding === binding.id) return;
+  // Older readers ignore the versioned handshake. Retire their observer
+  // before installing this package's reader. Never reload a live page.
+  await api.tabs.sendMessage(binding.tabId, { central: "stop" }, { frameId: 0 }).catch(() => {});
   await api.scripting.executeScript({
     target: { tabId: binding.tabId, frameIds: [0] },
     files: ["config.js", "contract.js", "content.js"]
@@ -162,8 +165,34 @@ async function ensureConnected(selection) {
   await syncTabs(selection, reconnecting);
 }
 
-function dispatch(tabId, message) {
-  return api.tabs.sendMessage(tabId, { central: "command", command: message }, { frameId: 0 });
+async function dispatch(tabId, message) {
+  const result = await api.tabs.sendMessage(tabId, { central: "v3:command", command: message }, { frameId: 0 });
+  if (typeof result?.ok !== "boolean") throw stoppedError();
+  return result;
+}
+
+async function restoreDiscarded(binding) {
+  // A discarded tab has no document to receive messages. Only target the
+  // original tab while its URL and current binding are still confirmed.
+  const selection = await load();
+  const live = selection.sources[binding.name];
+  const tab = await api.tabs.get(binding.tabId);
+  if (!selection.enabled || live?.id !== binding.id || live.signedOut ||
+      !tab.discarded || !sameTab(live, { tab, url: tab.url })) throw stoppedError();
+  await api.tabs.reload(tab.id);
+  const deadline = Date.now() + 7000;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    const updated = await api.tabs.get(tab.id);
+    if (!sameTab(binding, { tab: updated, url: updated.url })) throw stoppedError();
+    if (updated.discarded || updated.status !== "complete") continue;
+    const current = await load();
+    const selected = current.sources[binding.name];
+    if (!current.enabled || selected?.id !== binding.id || selected.signedOut ||
+        selected.tabId !== updated.id) throw stoppedError();
+    return updated;
+  } while (Date.now() < deadline);
+  throw stoppedError();
 }
 
 async function waitForActiveSearchTab(binding, interrupted) {
@@ -230,9 +259,14 @@ async function command(connection, message) {
     const binding = selection.sources[source];
     if (!selection.enabled || !binding || binding.signedOut || connection !== port ||
         message.binding !== undefined && message.binding !== binding.id) throw stoppedError();
-    const current = await api.tabs.get(binding.tabId);
+    let current = await api.tabs.get(binding.tabId);
     const activateForSearch = message.action === "search";
     const isRefresh = message.action === "refresh";
+    if (isRefresh && current.discarded && message.binding === binding.id) {
+      current = await restoreDiscarded(binding);
+    }
+    if (isRefresh && message.automatic && current.frozen && !current.active &&
+        (await api.windows.get(current.windowId)).focused) throw stoppedError();
     const canWake = isRefresh || (activateForSearch && binding.search === true);
     if ((current.frozen && !canWake) || current.discarded ||
         !sameTab(binding, { tab: current, url: current.url })) throw stoppedError();

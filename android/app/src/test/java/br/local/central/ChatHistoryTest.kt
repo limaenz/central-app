@@ -74,4 +74,30 @@ class ChatHistoryTest {
         assertTrue(paused.needsSync(state, page.copy(items = listOf(item.copy(preview = "Novo")))))
         assertFalse(paused.copy(loading = true).needsSync(state, page.copy(itemId = item.id)))
     }
+
+    @Test fun listAheadOfChatForcesRevalidationAndStaleWindowsCannotRollBackHistory() {
+        val detail = loaded.copy(item = item.copy(timestamp = 576 * 60000L),
+            messages = listOf(message(1), message(2).copy(timestamp = 568 * 60000L)))
+        val cache = ChatHistory()
+        cache.remember(detail)
+        assertTrue(cache.open(detail.item).loading)
+        assertTrue(detail.hasNewerActivity())
+        val older = detail.withPage(HistoryPage(listOf(message(1)), null), false)
+        assertEquals(detail.messages, older.messages)
+        assertTrue(older.cached)
+        val photo = Message("photo", "", "", detail.item.timestamp, false, listOf(""))
+        val next = older.withPage(HistoryPage(detail.messages + photo, "1", monitored = true), false)
+        assertFalse(next.hasNewerActivity())
+        assertTrue(next.monitored)
+        assertEquals(photo, next.messages.last())
+    }
+
+    @Test fun previewsKeepTheNewestPixelsAndNeverDropTextOrImageSlots() {
+        val messages = (1..20).map { message(it).copy(images = listOf("a".repeat(60000))) }
+        val bounded = HistoryPage(messages, null).window().messages
+        assertEquals(20, bounded.size)
+        assertEquals(listOf(""), bounded.first().images)
+        assertEquals(messages.last(), bounded.last())
+        assertEquals(480000, bounded.sumOf { it.images.single().length })
+    }
 }

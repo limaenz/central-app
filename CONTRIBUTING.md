@@ -21,6 +21,8 @@ PLAYWRIGHT_MODULE="$PWD/extension/node_modules/playwright" node tests/browser_in
 (cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug)
 ```
 
+Os testes da ponte também procuram credenciais, pastas pessoais e e-mails nos arquivos versionados e nos novos. Guarde anotações locais em `notes/`, que o Git ignora.
+
 Num Linux sem dependências do Chromium, execute `npx playwright install --with-deps chromium` na pasta `extension/`. O teste integrado sobe uma ponte temporária, inicia um perfil descartável do Chromium e usa páginas fictícias no loopback. No Windows, execute `py -3 -m unittest discover -s tests -v` para a ponte e abra a pasta `android/` no Android Studio para compilar o APK.
 
 O APK de desenvolvimento fica em `android/app/build/outputs/apk/debug/app-debug.apk`. A extensão é empacotada em um diretório novo fora de `extension/`.

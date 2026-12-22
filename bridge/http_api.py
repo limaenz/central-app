@@ -74,7 +74,7 @@ class ApiHandler(BaseHTTPRequestHandler):
     def authenticate(self):
         kind, _, token = self.headers.get("Authorization", "").partition(" ")
         if kind != "Bearer" or not self.server.state.is_device(token):
-            raise ApiError(401, "unauthorized", "Pareie o aplicativo com o Fedora.")
+            raise ApiError(401, "unauthorized", "Pareie o aplicativo com este computador.")
 
     def dispatch(self, method):
         url = urlsplit(self.path)
@@ -111,7 +111,10 @@ class ApiHandler(BaseHTTPRequestHandler):
                 origin: field(bindings.get(origin), "binding", 200, optional=True)
                 for origin in sources
             }
-            return 200, {"sources": router.refresh(requested)}
+            automatic = data.get("automatic", False)
+            if type(automatic) is not bool:
+                raise InvalidMessage("Modo de atualização inválido.")
+            return 200, {"sources": router.refresh(requested, automatic)}
         if method == "POST" and path == "/v1/search":
             data = self.body()
             source = enum(data.get("source"), "source", SOURCES)
@@ -120,6 +123,20 @@ class ApiHandler(BaseHTTPRequestHandler):
             if not query or len(query.encode("utf-16-le")) > 600 or any(ord(char) < 32 for char in query):
                 raise InvalidMessage("Digite um termo de busca.")
             return 200, router.search(source, query, binding)
+        if method == "POST" and path == "/v1/image":
+            data = self.body()
+            item_id = data.get("id")
+            if item_source(item_id) != "teams":
+                raise InvalidMessage("Imagem inválida.")
+            binding = self.binding(data, "teams")
+            message_id = field(data.get("messageId"), "messageId", 240)
+            index, edge = data.get("index"), data.get("edge")
+            if (not binding or not message_id or type(index) is not int or not 0 <= index < 4
+                    or type(edge) is not int or not 1 <= edge <= 2048):
+                raise InvalidMessage("Imagem inválida.")
+            if not state.has_item(item_id):
+                raise ApiError(404, "item_unknown", "Este item não está na central.")
+            return 200, router.image(item_id, binding, message_id, index, edge)
         if method == "POST" and path == "/v1/history":
             data = self.body()
             item_id = data.get("id")
@@ -127,7 +144,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             before = field(data.get("before"), "before", 3000, optional=True)
             if not state.has_item(item_id):
                 raise ApiError(404, "item_unknown", "Este item não está na central.")
-            return 200, router.history(item_id, before, binding)
+            probe = field(data.get("probe"), "probe", 240, optional=True)
+            if probe is not None and (before is not None or not binding or item_source(item_id) != "teams"):
+                raise InvalidMessage("Consulta de conversa inválida.")
+            return 200, router.history(item_id, before, binding, probe)
         if method == "POST" and path == "/v1/replies":
             return self.reply(self.body())
         if method == "GET" and path.startswith("/v1/replies/"):

@@ -9,6 +9,7 @@ flowchart LR
     P <-->|Native Messaging| E["Extensão<br/>com abas vinculadas"]
     E <-->|Interface renderizada| T["Teams Web"]
     E <-->|Interface renderizada| O["Outlook Web"]
+    A <-->|HTTPS e WebSocket| V["Servidor T3 Code<br/>escolhido por você"]
 ```
 
 ## Captura e atualização
@@ -26,6 +27,27 @@ Quando a caixa permanece igual, a ponte responde à consulta condicional do Andr
 O Android lê o índice local ao iniciar. Ao abrir um chat, consulta primeiro as seis conversas mantidas em memória e, se necessário, lê o arquivo daquela conversa em segundo plano. O app pode exibir a cópia salva enquanto busca mensagens mais recentes. Uma falha de leitura preserva a cópia disponível e o texto de uma prévia fica separado do histórico.
 
 O índice e os históricos são comprimidos e criptografados separadamente, com o pareamento e o vínculo do Teams associados à cópia. O limite de 5 MiB inclui o índice e os arquivos de histórico. Consulte os [limites por conversa e as condições de remoção](INSTALACAO.md#uso-diário).
+
+A disponibilidade da lista indica a última verificação da origem. O chat aberto é revalidado ao entrar e quando a lista muda. Com a extensão compatível, a cada 24 segundos em primeiro plano o Android aproveita a consulta da lista para conferir a última mensagem do painel já aberto. Se o ID continua igual e nenhuma imagem terminou de carregar, a ponte devolve uma lista vazia. A consulta periódica não seleciona outro chat nem ativa a aba.
+
+O aplicativo limita a recuperação automática à origem vinculada da tela visível e suspende tentativas durante envios. A ponte só confirma uma atualização após receber uma nova lista válida para o mesmo vínculo. O processo da extensão verifica a versão do leitor a cada conexão e pode substituir um leitor antigo na mesma página. Uma aba descartada só pode ser recarregada após nova conferência da origem, do ID da aba e do vínculo. Em janela focada, a recuperação automática de uma aba congelada aguarda para evitar trocar a aba do usuário. Em segundo plano, o navegador pode exigir ativação temporária com restauração da aba anterior.
+
+O leitor descarta as imagens de cartões de links antes de gerar miniaturas. Para leitores antigos, a ponte e o Android omitem imagens sem classificação em mensagens com URL. Para mensagens do Teams, a extensão reduz imagens já renderizadas e legíveis na página a prévias JPEG de até 720 pixels no lado maior. São até quatro por mensagem, 64 mil caracteres Base64 por imagem e 240 mil por resposta, priorizando as mais recentes. Imagens bloqueadas, indisponíveis ou acima do orçamento conservam um marcador. Nenhuma URL ou credencial de mídia é transferida. O cache criptografado inclui as prévias no mesmo limite de 5 MiB.
+
+Ao abrir uma imagem, o Android mostra a prévia local imediatamente. Quando o leitor oferece mais resolução, o visualizador solicita somente a imagem selecionada em `/v1/image`, em faixas de 256 pixels conforme a janela, até 2.048 pixels e 480 mil caracteres Base64. A extensão exige a mesma conversa já aberta, uma mensagem com ID único e uma posição de imagem válida. A imagem maior permanece em memória apenas no visualizador. Os gestos de zoom e arraste funcionam offline com a prévia salva.
+
+## T3 Code
+
+A aba T3 Code é um cliente nativo do protocolo de orquestração v2 do T3 Code. Ela liga o celular diretamente ao servidor escolhido e funciona mesmo com a ponte e o navegador desligados. A Central guarda um único ambiente, o que mantém os ambientes pessoais fora do app.
+
+- **Autorização.** O convite de uso único é trocado por um token limitado a ler e operar conversas. A chave que assina cada pedido (DPoP, ES256) é criada no Android Keystore e não sai do aparelho. O app recusa tokens sem esse vínculo. O token de acesso dura uma hora e é renovado com a mesma chave.
+- **Conexão.** Um WebSocket recebe a lista e a conversa aberta como eventos. Depois de uma queda, o app espera intervalos crescentes, reconecta e recebe um recorte novo do servidor, mantendo a tela legível durante a espera. Um comando interrompido é repetido com o mesmo identificador, e o servidor ignora a repetição.
+- **Histórico.** A conversa abre pelos turnos recentes. Os anteriores são carregados ao rolar até o topo. Passos recolhidos e saídas longas só são baixados quando você os abre.
+- **Imagens.** O app converte cada foto para JPEG de até 2048 pixels no maior lado, o que retira localização e dados da câmera. O arquivo segue para um endereço assinado pelo próprio servidor, enquanto você escreve. As imagens recebidas ficam em um cache de 24 MiB na memória. O app só aceita endereços de arquivo do servidor pareado.
+- **Dados locais.** O token e a lista de conversas ficam criptografados com o Keystore, fora do backup. O texto das conversas fica apenas em memória.
+- **Segundo plano.** Os avisos usam o mesmo serviço que mantém a Central conectada à ponte. Com a Central desconectada, a aba atualiza ao abrir o app.
+
+O código está em `Work*.kt`: `WorkRpc` cuida do transporte, `WorkAuth` das credenciais, `WorkList` aplica à lista as regras do cliente oficial, `WorkModel` transforma eventos do chat em estado e `WorkClient` coordena a sessão.
 
 ## Ações do Android
 

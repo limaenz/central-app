@@ -28,9 +28,20 @@ Defina no ambiente os seguintes caminhos absolutos antes de executar o empacotam
 
 Guarde a chave e a senha fora do checkout, com acesso restrito e cópia protegida. O mantenedor assina localmente. O script compila a árvore arquivada do commit indicado pela tag e confere a versão e o código do APK, o alinhamento e a assinatura. Os ZIPs usam ordem, permissões e horários fixos, com reprodução verificada no mesmo ambiente de empacotamento. [Assinatura do Android](https://developer.android.com/studio/publish/app-signing) · [Referência do apksigner](https://developer.android.com/tools/apksigner)
 
-O certificado público do APK distribuído desde a v0.1.0 tem SHA-256 `8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed`. O script exige esse certificado para que instalações anteriores do APK oficial aceitem a atualização. [APK original no GitHub Releases](https://github.com/limaenz/central-app/releases/tag/v0.1.0)
+O certificado público do APK distribuído desde a v0.1.0 tem SHA-256 `8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed`. Com o identificador oficial, o script exige esse certificado para que instalações anteriores do APK oficial aceitem a atualização. [APK original no GitHub Releases](https://github.com/limaenz/central-app/releases/tag/v0.1.0)
 
 O APK oficial e a variante local `optimized` usam as mesmas regras R8. Apenas o APK de distribuição recebe a assinatura oficial. O script guarda o mapeamento R8 em `artifacts/mapping/<tag>/<commit>/mapping.txt` para investigar falhas da versão publicada. Esse arquivo fica fora dos downloads.
+
+### Versão própria
+
+Um fork precisa de identificador e chave próprios. Assim o Android instala os dois aplicativos lado a lado. Defina também as variáveis abaixo.
+
+| Variável | Valor |
+| --- | --- |
+| `CENTRAL_APPLICATION_ID` | Identificador do seu app, como `org.example.central` |
+| `CENTRAL_SIGNING_CERTIFICATE` | SHA-256 do seu certificado. Opcional na primeira versão, quando o script mostra o valor para você guardar |
+
+Para compilar sem o script, use `./gradlew :app:assembleDebug -Pcentral.applicationId=org.example.central`.
 
 Os quatro arquivos ficam em `dist/<tag>/`.
 
