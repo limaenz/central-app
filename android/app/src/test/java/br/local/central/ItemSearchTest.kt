@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ItemSearchTest {
@@ -64,6 +65,22 @@ class ItemSearchTest {
             hasAttachment = true, from = LocalDate.parse("2026-10-25"), to = LocalDate.parse("2026-10-26"))
         assertEquals(listOf(mail), visibleInbox(listOf(incomplete, unknownDate, mail), filters, ZoneId.of("Asia/Tokyo")))
         assertEquals(listOf(mail), visibleInbox(listOf(incomplete, unknownDate, mail), filters, ZoneId.of("America/New_York")))
+    }
+
+    @Test
+    fun `chronological histories reuse their list and sorting preserves ties`() {
+        val first = Message("1", "Ana", "A", 100L, false)
+        val second = first.copy(id = "2", timestamp = 200L)
+        val third = second.copy(id = "3")
+        val ordered = listOf(first, second, third)
+        assertSame(ordered, orderedMessages(ordered))
+        assertEquals(ordered, orderedMessages(listOf(second, third, first)))
+    }
+
+    @Test
+    fun `an unknown time after an inversion still preserves the native order`() {
+        val rows = listOf(300L, 100L, 0L).map { Message(it.toString(), "Ana", "Oi", it, false) }
+        assertSame(rows, orderedMessages(rows))
     }
 
     @Test

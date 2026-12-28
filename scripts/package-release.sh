@@ -31,6 +31,14 @@ if (
     or any(meta.get("version") != version for meta in (package, lock, lock["packages"][""]))
 ):
     sys.exit("Versões incompatíveis entre Android, extensão e tag.")
+for readme in ("README.md", "README.en.md"):
+    content = (source / readme).read_text(encoding="utf-8")
+    for suffix in (".apk", "-bridge.zip", "-chromium.zip", "-firefox.zip", "SHA256SUMS"):
+        name = suffix if suffix == "SHA256SUMS" else f"central-app-v{version}{suffix}"
+        if f"/releases/download/v{version}/{name})" not in content:
+            sys.exit(f"Confira o link de {name} em {readme}.")
+if f"## [{version}]" not in (source / "CHANGELOG.md").read_text(encoding="utf-8"):
+    sys.exit("Atualize o histórico de versões.")
 print(version, codes[0])
 PY
 }
@@ -49,13 +57,23 @@ with ZipFile(package) as archive:
 PY
 }
 
-package_extension() {
+package_component() {
     source_dir=$1
     browser=$2
     output=$3
     version=$4
     build_dir="$output/$browser"
-    node "$source_dir/extension/build-package.mjs" "$browser" "$build_dir"
+    if [ "$browser" = bridge ]; then
+        mkdir -p "$build_dir/bridge" "$build_dir/docs" "$build_dir/extension"
+        for module in __init__ __main__ browser http_api inbox_items native_host paths protocol state tailscale_setup windows_host windows_ipc; do
+            cp "$source_dir/bridge/$module.py" "$build_dir/bridge/"
+        done
+        for doc in LICENSE NOTICE SECURITY.md CONTRIBUTING.md docs/INSTALACAO.md extension/README.md; do
+            cp "$source_dir/$doc" "$build_dir/$doc"
+        done
+    else
+        node "$source_dir/extension/build-package.mjs" "$browser" "$build_dir"
+    fi
     python3 - "$build_dir" "$output/central-app-v$version-$browser.zip" "$version" <<'PY'
 import json
 import sys
@@ -64,14 +82,19 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 source = Path(sys.argv[1])
 version = sys.argv[3]
-manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
-if manifest.get("version") != version:
-    sys.exit("Versão incorreta no manifesto empacotado.")
+if source.name != "bridge":
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("version") != version:
+        sys.exit("Versão incorreta no manifesto empacotado.")
+    if "fixtureAllowed: false" not in (source / "config.js").read_text() or "127.0.0.1" in json.dumps(manifest):
+        sys.exit("Configuração de teste indevida no pacote da extensão.")
 with ZipFile(sys.argv[2], mode="x") as archive:
-    for path in sorted(source.iterdir()):
-        member = ZipInfo(path.name)
+    for path in sorted(source.rglob("*")):
+        if not path.is_file():
+            continue
+        member = ZipInfo(path.relative_to(source).as_posix())
         member.create_system = 3
-        member.external_attr = 0o100644 << 16
+        member.external_attr = (0o100755 if member.filename == "bridge/native_host.py" else 0o100644) << 16
         archive.writestr(member, path.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
 PY
     verify_notices "$source_dir" "$output/central-app-v$version-$browser.zip" ""
@@ -86,12 +109,13 @@ if [ "${1:-}" = "--check" ]; then
     trap 'rm -rf -- "$staging"' EXIT
     trap 'exit 1' HUP INT TERM
     mkdir -- "$staging/first" "$staging/second"
-    for browser in chromium firefox; do
-        package_extension "$repo_dir" "$browser" "$staging/first" "$version"
-        package_extension "$repo_dir" "$browser" "$staging/second" "$version"
+    for browser in chromium firefox bridge; do
+        package_component "$repo_dir" "$browser" "$staging/first" "$version"
+        package_component "$repo_dir" "$browser" "$staging/second" "$version"
         asset="central-app-v$version-$browser.zip"
         cmp "$staging/first/$asset" "$staging/second/$asset"
     done
+    python3 tests/check_bridge_package.py "$staging/first/central-app-v$version-bridge.zip"
     printf 'Versões consistentes (%s) e ZIPs reproduzidos nesta máquina.\n' "$versions"
     exit
 fi
@@ -166,12 +190,13 @@ case "$apk_metadata" in
     *) fail 'O identificador ou a versão do APK diverge da configuração Android.' ;;
 esac
 
-for browser in chromium firefox; do
-    package_extension "$source" "$browser" "$assets" "$version"
+for browser in chromium firefox bridge; do
+    package_component "$source" "$browser" "$assets" "$version"
 done
+python3 "$source/tests/check_bridge_package.py" "$assets/central-app-$tag-bridge.zip"
 (
     cd "$assets"
-    sha256sum "$apk" "central-app-$tag-chromium.zip" "central-app-$tag-firefox.zip" > SHA256SUMS
+    sha256sum "$apk" "central-app-$tag-chromium.zip" "central-app-$tag-firefox.zip" "central-app-$tag-bridge.zip" > SHA256SUMS
     sha256sum -c SHA256SUMS
 )
 # Keep diagnostics outside dist so a wildcard upload cannot publish the R8 map.

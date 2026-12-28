@@ -2,6 +2,7 @@ import itertools
 import socketserver
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -97,6 +98,8 @@ class BrowserRouter:
     def __init__(self, state):
         self.state = state
         self.lock = threading.Lock()
+        self.changed = threading.Condition(self.lock)
+        self.revision = uuid.uuid4().hex
         self.sources = {}
         self.activity = {source: threading.Lock() for source in ("teams", "outlook")}
         self.retired_peers = {source: set() for source in self.activity}
@@ -112,7 +115,7 @@ class BrowserRouter:
             if not isinstance(source, str) or source not in self.activity or status not in SOURCE_STATES:
                 raise InvalidMessage("Invalid browser source")
             items = snapshot_items(source, message.get("items", []))
-            mode, context, binding, search = snapshot_context(message)
+            mode, context, binding, search, covered = snapshot_context(message)
             with self.lock:
                 previous = self.sources.get(source)
                 if peer in self.retired_peers[source]:
@@ -139,6 +142,7 @@ class BrowserRouter:
                     )
                     last_snapshot = self.state.record_snapshot(
                         source, items, mode=mode, context=context, binding=binding, arrival_allowed=continuous,
+                        covered=covered,
                     )
                     if last_snapshot is False:
                         return
@@ -161,6 +165,7 @@ class BrowserRouter:
                 self.sources[source] = BrowserSource(
                     peer, status, last_snapshot, binding, context, mode, search_allowed, time.monotonic(),
                 )
+                self._notify_change()
         elif kind != "hello":
             raise InvalidMessage("Unknown browser message")
 
@@ -173,6 +178,16 @@ class BrowserRouter:
                 endpoint = self.sources[source]
                 if endpoint.peer is peer:
                     self.sources[source] = BrowserSource(None, "unavailable", endpoint.last_snapshot, endpoint.binding)
+                    self._notify_change()
+
+    def _notify_change(self):
+        # Unlike the notification cursor this covers edits, reads and disconnects.
+        self.revision = uuid.uuid4().hex
+        self.changed.notify_all()
+
+    def wait_for_change(self, revision, timeout):
+        with self.changed:
+            return self.changed.wait_for(lambda: self.revision != revision, timeout)
 
     def statuses(self):
         with self.lock:
@@ -182,6 +197,7 @@ class BrowserRouter:
     def inbox(self, after):
         with self.lock:
             result = self.state.inbox(after)
+            result["revision"] = self.revision
             details = self._details()
         result["sources"] = {source: view["state"] for source, view in details.items()}
         result["sourceDetails"] = details
@@ -225,9 +241,10 @@ class BrowserRouter:
             if action == "search":
                 if not endpoint.can_search(status):
                     raise BrowserError("A busca nesta origem está indisponível.")
-            elif action == "refresh":
+            elif action == "refresh" or action == "history" and binding and extra.get("probe") is None:
+                # Opening an item may wake its page. Periodic checks need a live one.
                 if not endpoint.peer or not binding or status not in ("ready", "frozen", "stale", "unavailable", "discarded"):
-                    raise BrowserError("A aba vinculada está indisponível para atualização.")
+                    raise BrowserError("A aba vinculada está indisponível.")
             elif not endpoint.peer or status != "ready":
                 raise BrowserError("A extensão ou a aba selecionada está indisponível.")
             if endpoint.binding != binding:

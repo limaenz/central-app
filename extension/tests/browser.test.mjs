@@ -171,6 +171,7 @@ test("a Teams CKEditor reply uses plain text paste and still validates its desti
       editor.addEventListener("paste", event => {
         event.preventDefault();
         editor.textContent = event.clipboardData.getData("text/plain");
+        send.dataset.tid = "newMessageCommands-send";
         send.disabled = false;
       });
       send.addEventListener("click", () => {
@@ -195,6 +196,13 @@ test("a Teams CKEditor reply uses plain text paste and still validates its desti
       });
     });
     const notesId = "teams:48%3Anotes";
+    const editor = tab.locator('[data-tid="ckeditor"]');
+    await editor.fill("Rascunho local");
+    const blocked = await command(tab, notesId, "reply", { text: "Confirmação fictícia." });
+    assert.equal(blocked.result.state, "failed");
+    assert.equal(await editor.textContent(), "Rascunho local");
+    assert.equal(await tab.evaluate(() => globalThis.clicks), 0);
+    await editor.fill("");
     const result = await command(tab, notesId, "reply", { text: "Confirmação fictícia." });
     assert.deepEqual(result, { ok: true, result: { state: "sent" } });
     await tab.evaluate(() => {
@@ -345,6 +353,10 @@ test("live-style Teams tree and Outlook listbox expose only confirmed conversati
 test("Outlook captures separate list fields and announces only a confirmed newer inbox item", async () => {
   await launch(async (browser) => {
     const tab = await page(browser, "outlook");
+    // Drive each snapshot explicitly. The 100 ms observer can otherwise publish
+    // the baseline before the next Playwright call on a busy machine.
+    await tab.clock.install({ time: new Date("2026-12-21T12:00:00Z") });
+    await tab.clock.pauseAt(new Date("2026-12-21T12:01:00Z"));
     await tab.evaluate(() => {
       document.documentElement.lang = "pt-BR";
       document.body.innerHTML = `
@@ -388,6 +400,15 @@ test("Outlook captures separate list fields and announces only a confirmed newer
     const updated = await publish();
     assert.equal(updated.mode, "monitor");
     assert.deepEqual(updated.items.filter(item => item.arrival).map(item => item.id), ["outlook:AAMkAGFicticio04"]);
+    await tab.evaluate(() => globalThis.syntheticRow("AAMkAGFicticio09", "Seg, 21/12/2026 10:05", "Marcar como lido"));
+    assert.deepEqual((await publish()).items.filter(item => item.arrival).map(item => item.id), ["outlook:AAMkAGFicticio09"]);
+    await tab.evaluate(() => {
+      document.querySelector('[data-convid="AAMkAGFicticio09"] span[title^="Seg"]').title = "Seg, 21/12/2026 10:06";
+    });
+    const reply = (await publish()).items[0];
+    assert.equal(reply.arrival, true);
+    assert.equal(reply.eventKey, "mail:2026-12-21T10:06");
+    assert.equal((await publish()).items.some(item => item.arrival), false);
     await tab.evaluate(() => {
       document.querySelector('[role="tab"]').textContent = "Outros";
       globalThis.syntheticRow("AAMkAGFicticio05", "Seg, 21/12/2026 11:05", "Marcar como lido");
@@ -853,5 +874,163 @@ test("Teams excludes unfurled artwork before encoding while retaining a pasted p
     assert.equal(photo.inlineOnly, true);
     assert.equal(photo.images.length, 1);
     assert.match(photo.images[0], /^\/9j\//);
+  });
+});
+
+test("a hidden Outlook tab gathers the rows it does not render and opens one of them", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "outlook", "https://outlook.cloud.microsoft");
+    await tab.evaluate(() => {
+      globalThis.background = false;
+      Object.defineProperty(document, "hidden", { get: () => globalThis.background });
+      Object.defineProperty(document, "hasFocus", { value: () => !globalThis.background });
+      history.replaceState(null, "", "/mail/");
+      document.documentElement.lang = "pt-BR";
+      document.body.innerHTML = `
+        <div role="tree"><div role="treeitem" aria-selected="true" title="Caixa de Entrada - 3.313 itens (2 não lidos)">&#xE8A7; Caixa de Entrada selecionado 2 não lidas</div></div>
+        <button role="tab" aria-selected="true">Destaques</button>
+        <button id="mailListFilterMenu" aria-label="Filtrar" aria-expanded="false"></button>
+        <div data-testid="virtuoso-scroller" style="height:320px;overflow-y:auto">
+          <div role="listbox"><div data-testid="virtuoso-item-list" style="position:relative"></div></div>
+        </div><section></section>`;
+      const scroller = document.querySelector('[data-testid="virtuoso-scroller"]');
+      const list = document.querySelector('[data-testid="virtuoso-item-list"]');
+      let selected;
+      globalThis.mails = Array.from({ length: 25 }, (_, index) => index);
+      globalThis.render = () => {
+        list.style.height = `${globalThis.mails.length * 80}px`;
+        const first = Math.floor(scroller.scrollTop / 80);
+        list.replaceChildren(...globalThis.mails.slice(first, first + 5).map((mail, offset) => {
+          const row = document.createElement("div");
+          row.setAttribute("role", "option");
+          row.setAttribute("aria-selected", String(selected === mail));
+          row.setAttribute("aria-label", `Pessoa Teste, Assunto ${mail}, Nenhuma visualização está disponível.`);
+          row.dataset.focusableRow = "true";
+          row.dataset.convid = `AAQkFicticio${String(mail).padStart(4, "0")}`;
+          row.style.cssText = `position:absolute;height:80px;top:${(first + offset) * 80}px`;
+          row.innerHTML = `${mail === 1 ? "<i><span>Promoções</span></i>" : ""}<div><span title="Pessoa Teste">Pessoa Teste</span></div><div><span>Assunto ${mail}</span></div>
+            <span title="Seg, 21/12/2026 ${String(23 - Math.floor(mail / 2)).padStart(2, "0")}:${mail % 2 ? "05" : "35"}">x</span>
+            <div><span>Nenhuma visualização está disponível.</span></div>`;
+          row.onclick = () => {
+            selected = mail;
+            history.replaceState(null, "", `/mail/inbox/id/${row.dataset.convid}`);
+            globalThis.render();
+            document.querySelector("section").innerHTML = '<div data-rp-focused-item data-itempart-id="Item"><div role="document" aria-live="polite"></div></div>';
+            setTimeout(() => { document.querySelector('[role="document"]').textContent = `Corpo ${mail}`; }, 150);
+          };
+          return row;
+        }));
+      };
+      globalThis.render();
+      // A hidden page never reports its own scroll. Only the reader's event counts.
+      scroller.addEventListener("scroll", event => { if (!event.isTrusted) globalThis.render(); });
+      // Simulate Outlook restoring the scroll offset from yesterday's inbox.
+      scroller.scrollTop = 881;
+      globalThis.render();
+    });
+    const latest = count => tab.waitForFunction(expected => {
+      const last = globalThis.snapshots.filter(Boolean).at(-1);
+      return last?.covered && last.items.length === expected && last;
+    }, count, { timeout: 5000 }).then(handle => handle.jsonValue());
+    await tab.evaluate(() => globalThis.extensionMessage({ central: "start", name: "outlook", binding: "tab-1" }));
+    const top = () => tab.locator('[data-testid="virtuoso-scroller"]').evaluate(node => node.scrollTop);
+    assert.equal(await top(), 881, "leave the user's active viewport alone");
+    await tab.evaluate(() => {
+      globalThis.background = true;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const gathered = await latest(25);
+    assert.equal(gathered.items[0].metadata.folder, "Caixa de Entrada");
+    assert.equal(gathered.items[0].metadata.timeMeaning, "mail_received");
+    assert.equal(gathered.items[0].preview, "");
+    assert.deepEqual([gathered.items[1].title, gathered.items[1].metadata.sender, gathered.items[1].metadata.categories], ["Assunto 1", "Pessoa Teste", ["Promoções"]]);
+    assert.equal(gathered.items.at(-1).title, "Assunto 24");
+    assert.equal(gathered.covered, "2026-12-21T11:35");
+    assert.equal(gathered.items.some(item => item.arrival), false);
+    assert.equal(await top(), 0);
+
+    const mail = await command(tab, "outlook:AAQkFicticio0020", "history", { binding: "tab-1" });
+    assert.equal(mail.ok, true, mail.error);
+    assert.equal(mail.result.messages[0].text, "Corpo 20");
+    assert.equal(await top(), 0);
+
+    // Without text, a readable picture is sent and an external one keeps its place.
+    await tab.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 120;
+      document.querySelector('[role="document"]').innerHTML = `<img src="${canvas.toDataURL()}">`;
+    });
+    await tab.waitForFunction(() => document.querySelector('[role="document"] img').complete);
+    const picture = await command(tab, "outlook:AAQkFicticio0020", "history", { binding: "tab-1" });
+    assert.equal(picture.result.messages[0].text, "");
+    assert.match(picture.result.messages[0].images[0], /^\/9j\//);
+
+    await tab.waitForTimeout(3100);
+    await tab.evaluate(() => { globalThis.mails.splice(2, 1); globalThis.render(); });
+    const removed = await latest(24);
+    assert.equal(removed.items.some(item => item.title === "Assunto 2"), false);
+  });
+});
+
+test("live Teams rows carry preview, folder and unread state, and announce only a new unread message", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams", "https://teams.cloud.microsoft");
+    const now = Date.now();
+    await tab.evaluate(now => {
+      globalThis.row = (id, title, preview, time, { unread = false, type = "chat" } = {}) => `
+        <div role="treeitem" data-testid="list-item" data-item-type="${type}" data-fui-tree-item-value="folder/${id}">
+          ${unread ? '<div id="unread-label" data-tid="unread">Não lido</div>' : ""}<span role="text">${title}</span>
+          <div id="time-chat-list-item_${id}"><time datetime="${new Date(now - time * 1000).toISOString()}">x</time></div>
+          <div id="message-preview-chat-list-item_${id}" data-testid="comfy-message">${preview}</div>
+        </div>`;
+      globalThis.show = (...rows) => {
+        document.body.innerHTML ||= "";
+        document.querySelector('[role="group"]').innerHTML = rows.map(row => globalThis.row(...row)).join("");
+      };
+      document.body.innerHTML = `<div role="tree" data-tid="simple-collab-dnd-rail">
+        <div role="treeitem" data-conversation-folder="true"><div data-testid="conversation-folder-header">Projeto</div><div role="group"></div></div></div>`;
+    }, now);
+    const [first, second, muted] = ["19:ficticio01@thread.v2", "19:ficticio02@thread.v2", "19:ficticio03@thread.v2"];
+    const read = async rows => {
+      await tab.evaluate(async rows => {
+        globalThis.show(...rows);
+        await globalThis.extensionMessage({ central: "start", name: "teams", binding: "tab-1" });
+      }, rows);
+      return tab.evaluate(() => globalThis.snapshots.filter(Boolean).at(-1).items);
+    };
+    const start = await read([[first, "Equipe", "Ana: Feito:", 50], [second, "Revisão", "Beto: Oi", 90, { unread: true }], [muted, "Avisos", "Bot: 1", 95, { type: "muted-chat" }]]);
+    assert.deepEqual(start.map(item => [item.preview, item.metadata.section, item.metadata.readState, item.arrival ?? false]), [
+      ["Ana: Feito:", "Projeto", "read", false], ["Beto: Oi", "Projeto", "unread", false], ["Bot: 1", "Projeto", "read", false]
+    ]);
+    assert.equal(start[0].timestamp, now - 50000);
+    const arrived = async rows => (await read(rows)).filter(item => item.arrival).map(item => item.preview);
+    // An own message moves the chat but stays read. The unread mark can come after the new time.
+    assert.deepEqual(await arrived([[first, "Equipe", "Você: Ok", 20], [second, "Revisão", "Beto: Oi", 90, { unread: true }], [muted, "Avisos", "Bot: 2", 15, { type: "muted-chat", unread: true }]]), []);
+    assert.deepEqual(await arrived([[first, "Equipe", "Ana: Novo", 10], [second, "Revisão", "Beto: Oi", 90, { unread: true }]]), []);
+    assert.deepEqual(await arrived([[first, "Equipe", "Ana: Novo", 10, { unread: true }], [second, "Revisão", "Beto: Oi", 90]]), ["Ana: Novo"]);
+    assert.deepEqual(await arrived([["19:ficticio04@thread.v2", "Pessoa nova", "Oi", 5, { unread: true }], [first, "Equipe", "Ana: Novo", 10]]), ["Oi"]);
+  });
+});
+
+test("both hidden readers deliver a burst without waiting for a throttled page timer", async () => {
+  await launch(async browser => {
+    for (const source of ["teams", "outlook"]) {
+      const tab = await page(browser, source);
+      await tab.evaluate(source => {
+        Object.defineProperty(document, "hidden", { get: () => true });
+        globalThis.setTimeout = () => 0;
+        chrome.runtime.sendMessage = async message => {
+          if (message.central === "nap") return true;
+          snapshots.push(message.snapshot);
+          return { accepted: true };
+        };
+        const preview = document.querySelector(source === "teams" ?
+          '[data-tid="chat-list-item-preview"]' : '[data-testid="mail-preview"]');
+        preview.textContent = "Primeira";
+        preview.textContent = "Segunda";
+      }, source);
+      await tab.waitForFunction(() => snapshots.at(-1).items[0].preview === "Segunda", null, { timeout: 1500 });
+      assert.equal(await tab.evaluate(() => snapshots.length), 2);
+    }
   });
 });

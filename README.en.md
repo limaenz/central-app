@@ -10,11 +10,11 @@ The optional **Code** tab is a native T3 Code client for the agents of a server 
 
 The app opens turned off. One button connects everything, and both connecting and sending a Teams message ask for your biometrics or PIN. Pick the services you use in **Settings**. A hidden service leaves the app and its alerts. No server, account or credential ships in the code. The [configuration reference](docs/INSTALACAO.md#configuração) (in Portuguese) covers the bridge, browser, network and builds under your own app ID.
 
-Conversation and email lists are newest first. Teams chat history is oldest first and opens at the latest message.
+Conversation and email lists are newest first. The inbox and open threads refresh automatically and show when each source was last checked. Teams chat history is oldest first and opens at the latest message.
 
-## [Downloads v0.5.0](https://github.com/limaenz/central-app/releases/tag/v0.5.0)
+## [Downloads v0.6.0](https://github.com/limaenz/central-app/releases/tag/v0.6.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-firefox.zip) · [Bridge and source](https://github.com/limaenz/central-app/archive/refs/tags/v0.5.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.5.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-firefox.zip) · [Bridge](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-bridge.zip) · [Source](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.0/SHA256SUMS)
 
 Search loaded messages by author or text. The arrows move between matches and keep the surrounding conversation visible. Closing search restores your reading position.
 
@@ -27,8 +27,12 @@ _Conversation and search with sample messages._
 
 ## Set up a connection
 
-1. Download the signed APK and extension ZIP from [GitHub Releases](https://github.com/limaenz/central-app/releases/latest). Use the bridge source from the same tag. Install the APK directly on Android 8 or later.
-2. On a Linux or Windows computer with Python 3.11 or later, load the unpacked extension and register its Native Messaging host. Start the bridge in the same user profile as the browser.
+1. Download the signed APK, extension ZIP and bridge ZIP from [GitHub Releases](https://github.com/limaenz/central-app/releases/latest). Install the APK directly on Android 8 or later.
+2. On a Linux or Windows computer with Python 3.11 or later, extract the two ZIPs into separate folders and load the unpacked extension. From the directory containing `bridge/`, substitute the extension ID shown in your browser and run the command for your platform.
+
+   - Chrome on Linux — `python3 -m bridge install-host --browser chrome --extension-id EXTENSION_ID --serve`
+   - Edge on Windows — `py -3 -m bridge install-host --browser edge --extension-id EXTENSION_ID --serve`
+
 3. Sign in to Teams Web and Outlook Web on the computer and bind the tabs from the extension menu.
 4. Pair the Android app over Tailscale or HTTPS on a private LAN. The [setup guide](docs/INSTALACAO.md) covers both routes, artifact checks and common errors.
 

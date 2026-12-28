@@ -21,6 +21,8 @@ PLAYWRIGHT_MODULE="$PWD/extension/node_modules/playwright" node tests/browser_in
 (cd android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug)
 ```
 
+Para medir a sincronização, adicione `CENTRAL_BENCH_ROUNDS=50` antes de `PLAYWRIGHT_MODULE` no comando de integração. O teste aceita de 1 a 200 rodadas por origem e imprime mediana, percentil 95 e máximo em milissegundos. O intervalo vai da alteração da prévia na aba em segundo plano até a leitura do novo valor na API local. A entrega pelos serviços de e-mail e chat e a renderização no Android exigem medições separadas.
+
 Os testes da ponte também procuram credenciais, pastas pessoais e e-mails nos arquivos versionados e nos novos. Guarde anotações locais em `notes/`, que o Git ignora.
 
 Num Linux sem dependências do Chromium, execute `npx playwright install --with-deps chromium` na pasta `extension/`. O teste integrado sobe uma ponte temporária, inicia um perfil descartável do Chromium e usa páginas fictícias no loopback. No Windows, execute `py -3 -m unittest discover -s tests -v` para a ponte e abra a pasta `android/` no Android Studio para compilar o APK.

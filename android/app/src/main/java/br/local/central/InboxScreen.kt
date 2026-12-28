@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,16 +84,19 @@ internal fun InboxScreen(
     filters: InboxFilters,
     list: LazyListState,
     updateFilters: (InboxFilters) -> Unit,
-    hidden: Boolean,
+    hidden: State<Boolean>,
     power: () -> Unit,
 ) = key(state.pairing, state.bindingRevision) {
-    var showSettings by rememberSaveable(hidden) { mutableStateOf(false) }
-    var showFilters by rememberSaveable(hidden) { mutableStateOf(false) }
-    var showNativeSearch by rememberSaveable(hidden) { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    var showNativeSearch by rememberSaveable { mutableStateOf(false) }
     val bridge = remember(state.pairing, state.connection) {
         state.pairing?.takeIf { state.connection == Connection.Connected }?.let { Bridge(it.endpoint, it.token) }
     }
-    val remote = bridge?.takeIf { "items" in state.capabilities }
+    // /inbox includes the first 150 rows. A shorter list is already complete
+    // for the everyday All / Teams / Outlook views, including offline chats.
+    val localView = state.items.size < 150 && filters.query.isEmpty() && !filters.advanced
+    val remote = bridge?.takeIf { !localView && "items" in state.capabilities }
     val nativeSources = remember(state.connection, state.capabilities, state.sourceDetails, state.sources, state.bindings, state.hiddenServices) {
         state.availableNativeSearchSources()
     }
@@ -100,7 +104,9 @@ internal fun InboxScreen(
     val scoped = remember(filters, state.hiddenServices) {
         filters.copy(source = filters.source ?: state.services.singleOrNull())
     }
-    var page by remember(scoped, remote) { mutableStateOf<FilterPage?>(null) }
+    // A remote filter page belongs to the inbox it was queried against. Show the
+    // incoming local rows immediately while the server recomputes the filters.
+    var page by remember(scoped, remote, state.items) { mutableStateOf<FilterPage?>(null) }
     var loading by remember(scoped, remote) { mutableStateOf(remote != null) }
     var failed by remember(scoped, remote) { mutableStateOf(false) }
     var retry by remember(scoped, remote) { mutableIntStateOf(0) }
@@ -143,7 +149,7 @@ internal fun InboxScreen(
         searching = false
         updateFilters(filters.copy(query = ""))
     }
-    BackHandler(searchOpen && !hidden, ::closeSearch)
+    BackHandler(searchOpen && !hidden.value, ::closeSearch)
     val colors = MaterialTheme.colorScheme
     val clock = rememberShortClock()
     Column(Modifier.fillMaxSize()) {
@@ -169,6 +175,14 @@ internal fun InboxScreen(
                     DropdownMenuItem({ Text(stringResource(R.string.settings)) }, { menu = false; showSettings = true })
                 }
             }
+        }
+        if (state.sourceDetails.isNotEmpty()) {
+            val sources = scoped.source?.let { listOf(it) } ?: state.services
+            val times = sources.joinToString("  ·  ") { source ->
+                "${source.title} ${clock.snapshot(state.sourceDetails[source]?.lastSnapshot ?: 0L)}"
+            }
+            Text(stringResource(R.string.last_update, times), Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
         Unfold(searchOpen) {
             val focus = remember { FocusRequester() }
@@ -246,7 +260,7 @@ internal fun InboxScreen(
             }
             itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
                 InboxRow(item, clock, scoped.source == null, (if (!calm) Modifier else Modifier.animateItem(
-                    tween(160, easing = CentralEase), tween(220, easing = CentralEase), tween(100))).padding(horizontal = 12.dp).intro(intro, index)) { central.open(item) }
+                    tween(160, easing = CentralEase), tween(180, easing = CentralEase), tween(100))).padding(horizontal = 12.dp).intro(intro, index)) { central.open(item) }
             }
             // A silent sync keeps the rows still. Only an empty list needs to say it is working.
             if (loading && visible.isEmpty()) item(key = "loading") {
@@ -302,13 +316,23 @@ internal fun InboxScreen(
         }
     }
 
-    if (showSettings) InboxSettings(state, central, requestNotifications, { showSettings = false })
-    if (showFilters) {
-        InboxFilterSheet(filters, facets, state.savedInboxViews, central::saveInboxView, central::removeInboxView,
-            { next -> showFilters = false; updateFilters(next) }, { showFilters = false })
-    }
-    if (showNativeSearch) {
-        NativeSearchDialog(bridge, nativeSources, state.bindings, filters, { showNativeSearch = false })
+    // Read navigation state only if a modal or search needs it. Opening a reader
+    // otherwise leaves the whole inbox composition untouched, including its rows.
+    if ((showSettings || showFilters || showNativeSearch) && hidden.value) {
+        LaunchedEffect(Unit) {
+            showSettings = false
+            showFilters = false
+            showNativeSearch = false
+        }
+    } else {
+        if (showSettings) InboxSettings(state, central, requestNotifications, { showSettings = false })
+        if (showFilters) {
+            InboxFilterSheet(filters, facets, state.savedInboxViews, central::saveInboxView, central::removeInboxView,
+                { next -> showFilters = false; updateFilters(next) }, { showFilters = false })
+        }
+        if (showNativeSearch) {
+            NativeSearchDialog(bridge, nativeSources, state.bindings, filters, { showNativeSearch = false })
+        }
     }
 }
 

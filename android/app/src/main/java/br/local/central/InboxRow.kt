@@ -40,6 +40,13 @@ internal class ShortClock(private val locale: Locale, private val yesterday: Str
     private val year = DateTimeFormatter.ofPattern(pattern("yMMMd"), locale)
     private val week = DateTimeFormatter.ofPattern("EEE", locale)
 
+    fun snapshot(time: Long): String {
+        if (time <= 0) return "—"
+        val moment = LocalDateTime.ofInstant(Instant.ofEpochMilli(time), zone)
+        return if (moment.toLocalDate() == LocalDate.now(zone)) hour.format(moment)
+            else day.format(moment) + " " + hour.format(moment)
+    }
+
     fun text(item: InboxItem, today: LocalDate = LocalDate.now(zone)): String {
         fun local(time: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(time), zone)
         val moment = when {
@@ -96,6 +103,13 @@ internal fun InboxRow(item: InboxItem, clock: ShortClock, mixed: Boolean, modifi
     val name = item.metadata.sender?.takeIf { mail } ?: item.title
     val line = if (mail) listOfNotNull(item.title.takeIf { it != name }, item.preview.ifBlank { null }).joinToString(" · ")
         else item.preview.ifBlank { item.metadata.section.orEmpty() }
+    val marks: @Composable () -> Unit = {
+        if (item.metadata.flagged == true) Mark(R.drawable.ic_flag, stringResource(R.string.inbox_flagged))
+        if (item.metadata.hasAttachment == true) Mark(R.drawable.ic_attachment, stringResource(R.string.inbox_attachment))
+        if (item.metadata.muted == true) Mark(R.drawable.ic_muted, stringResource(R.string.inbox_muted))
+        if (mixed && mail) Mark(R.drawable.ic_mail, null)
+        if (unread) Box(Modifier.padding(start = 10.dp).size(8.dp).background(colors.primary, CircleShape))
+    }
     val state = if (unread) stringResource(R.string.inbox_unread) else null
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(interactionSource = null, indication = Sink, onClick = open)
         .semantics { if (state != null) stateDescription = state }.padding(horizontal = 8.dp, vertical = 11.dp),
@@ -105,18 +119,15 @@ internal fun InboxRow(item: InboxItem, clock: ShortClock, mixed: Boolean, modifi
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium)
+                if (line.isEmpty()) marks()
                 Text(clock.text(item), Modifier.padding(start = 12.dp), maxLines = 1,
                     style = MaterialTheme.typography.labelMedium, color = if (unread) colors.onSurface else colors.onSurfaceVariant)
             }
-            // A chat the browser has not loaded yet has a name only.
-            if (line.isNotEmpty() || unread || mixed && mail || item.metadata.muted == true) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(line, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            // A chat the browser has not loaded yet has a name only, so its marks go beside the name.
+            if (line.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(line, Modifier.weight(1f).refreshed(line, fromAlpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = if (unread) colors.onSurface else colors.onSurfaceVariant)
-                if (item.metadata.flagged == true) Mark(R.drawable.ic_flag, stringResource(R.string.inbox_flagged))
-                if (item.metadata.hasAttachment == true) Mark(R.drawable.ic_attachment, stringResource(R.string.inbox_attachment))
-                if (item.metadata.muted == true) Mark(R.drawable.ic_muted, stringResource(R.string.inbox_muted))
-                if (mixed && mail) Mark(R.drawable.ic_mail, null)
-                if (unread) Box(Modifier.padding(start = 10.dp).size(8.dp).background(colors.primary, CircleShape))
+                marks()
             }
         }
     }

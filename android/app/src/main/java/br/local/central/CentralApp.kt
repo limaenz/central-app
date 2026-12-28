@@ -47,6 +47,7 @@ data class Detail(
     val loading: Boolean = true,
     val cached: Boolean = false,
     val monitored: Boolean = false,
+    val syncedAt: Long = 0L,
     @get:StringRes val error: Int? = null,
 )
 data class ReplyView(
@@ -466,19 +467,24 @@ class Central(private val app: Application) {
                         break
                     }
                     val delayDuringTailscaleStartup = current.connection == Connection.Connecting &&
-                        current.pairing?.endpoint?.tailscale == true && pollingFailures++ < 1
-                    if (!delayDuringTailscaleStartup) {
+                        current.pairing?.endpoint?.tailscale == true && pollingFailures == 0
+                    if (delayDuringTailscaleStartup) pollingFailures++ else {
                         current = current.copy(connection = Connection.Unreachable,
                             connectionMessage = describe(error))
                     }
                 }
                 val interval = when {
                     current.connection == Connection.Connecting || current.power == Power.Starting -> 2_000L
-                    !foreground && current.connection == Connection.Unreachable -> 60_000L
+                    current.connection == Connection.Unreachable -> {
+                        pollingFailures = minOf(pollingFailures + 1, 5)
+                        minOf(if (foreground) 4_000L else 16_000L, 500L shl pollingFailures)
+                    }
                     !foreground && current.reply?.unresolved != true -> 20_000L
                     else -> 8_000L
                 }
-                withTimeoutOrNull(interval) { wakeSync.receive() }
+                if (current.connection == Connection.Connected && interval >= 8_000L) {
+                    bridge.awaitChange(wakeSync, (interval / 1000).toInt())
+                } else withTimeoutOrNull(interval) { wakeSync.receive() }
             }
         }
     }
@@ -573,11 +579,12 @@ class Central(private val app: Application) {
         if (page.sources[Source.Teams] != "signed_out") saveIndex(items, teamsBinding)
         current = current.copy(connection = Connection.Connected, connectionMessage = null,
             items = items, sources = page.sources, sourceDetails = page.sourceDetails,
+            refreshMessage = current.refreshMessage?.takeUnless { current.services.all { page.sources[it] == "ready" } },
             capabilities = page.capabilities, bindings = mergedBindings, checkedAt = System.currentTimeMillis())
         // What arrived while the app was off is already on the screen that opens now.
         if (current.power == Power.On && !bindingChanged && settings.hasSynced && page.newIn(current.services).isNotEmpty()) {
             val item = inboxItems.find { it.id == page.itemId && it.binding == page.itemBinding && it.source in current.services }
-            if (item == null || current.detail?.item?.id != item.id) {
+            if (!foreground || item == null || current.detail?.item?.id != item.id) {
                 sendNotification(page, item)
             }
         }
@@ -587,19 +594,27 @@ class Central(private val app: Application) {
             inboxItems.find { it.id == id && it.binding == binding }?.let(::open)
         }
         val active = current.detail
-        if (foreground && refresh?.isActive != true && view?.isActive != true && !current.sending &&
+        if (refresh?.isActive != true && view?.isActive != true && !current.sending &&
             current.reply?.unresolved != true && !bindingChanged) {
-            recovery.next(page.copy(sourceDetails = page.sourceDetails.filterKeys { it in current.services }), active?.item?.source, SystemClock.elapsedRealtime())?.let {
+            recovery.next(page.copy(sourceDetails = page.sourceDetails.filterKeys { it in current.services }),
+                active?.item?.source?.takeIf { foreground }, SystemClock.elapsedRealtime())?.let {
                 refreshSources(it, automatic = true)
             }
         }
-        if (active != null && active.item.source == Source.Teams) {
+        if (active != null) {
             val item = inboxItems.find { it.id == active.item.id && it.binding == active.item.binding } ?: active.item
-            if (!foreground || active.loading || view?.isActive == true || current.sending) return
+            if (!foreground || current.sending) return
+            if (active.loading || view?.isActive == true) {
+                // A response in flight can predate a second arrival. Recheck once after it finishes.
+                if (item != active.item) view?.invokeOnCompletion { wakeSync.trySend(Unit) }
+                return
+            }
             if (item != active.item) current = current.copy(detail = active.copy(item = item))
             if (active.needsSync(previous, page)) {
                 retries = 0
                 loadHistory(item)
+            } else if (item.source == Source.Outlook) {
+                if (active.error == R.string.connection_needed && previous.connection != Connection.Connected) loadHistory(item)
             } else if (active.error == R.string.chat_sync_paused && page.sources[Source.Teams] == "ready" &&
                 (retries < 2 || SystemClock.elapsedRealtime() >= probeAfter) &&
                 inboxItems.any { it.id == item.id && it.binding == item.binding }) {
@@ -611,9 +626,6 @@ class Central(private val app: Application) {
                 val latest = active.messages.lastOrNull() ?: return
                 loadHistory(item, probe = latest.id)
             }
-        } else if (active != null && !active.loading && previous.connection != Connection.Connected &&
-            active.error == R.string.connection_needed) {
-            loadHistory(active.item)
         }
     }
 
@@ -694,21 +706,23 @@ class Central(private val app: Application) {
             return
         }
         if (probe == null) current = current.copy(detail = details.copy(loading = true, error = null))
-        probeAfter = SystemClock.elapsedRealtime() + if (retries >= 2) 120_000L else 24_000L
+        probeAfter = SystemClock.elapsedRealtime() + if (retries >= 2) 120_000L else 8_000L
         view = scope.launch {
             try {
                 val page = Bridge(pairing.endpoint, pairing.token).history(item.id, before, item.binding, probe)
                 val active = current.detail?.takeIf { it.item.id == item.id && it.item.binding == item.binding }
                     ?: return@launch
                 if (probe != null && page.messages.isEmpty()) {
-                    if (page.monitored && active.cached && active.messages.lastOrNull()?.id == probe) {
-                        current = current.copy(detail = active.copy(cached = false))
+                    if (page.monitored && active.messages.lastOrNull()?.id == probe) {
+                        current = current.copy(detail = active.copy(cached = false, syncedAt = System.currentTimeMillis()))
                     }
                     return@launch
                 }
-                val loaded = active.withPage(page, older = before != null)
+                val loaded = active.withPage(page, older = before != null).let {
+                    if (before != null || it.cached || page.messages.isEmpty()) it else it.copy(syncedAt = System.currentTimeMillis())
+                }
                 retries = 0
-                probeAfter = SystemClock.elapsedRealtime() + 24_000L
+                probeAfter = SystemClock.elapsedRealtime() + 8_000L
                 saveHistory(loaded)
                 current = current.copy(detail = loaded)
             } catch (error: CancellationException) {

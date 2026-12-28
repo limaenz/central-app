@@ -23,3 +23,14 @@ extension/dist/
 *.log
 *.har
 /notes/
+*.pass
+*.apk
+*.idsig
+*.crx
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.pyc
+.venv/
+/docs/investigacao-*.md

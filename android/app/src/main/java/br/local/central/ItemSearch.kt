@@ -56,8 +56,17 @@ internal fun visibleInbox(items: List<InboxItem>, filters: InboxFilters, zone: Z
 }
 
 // Sort once for a history snapshot. Equal timestamps retain the native order.
-internal fun orderedMessages(messages: List<Message>) = // A missing timestamp does not mean the message predates the conversation.
-    if (messages.any { it.timestamp <= 0L }) messages else messages.sortedBy { it.timestamp }
+internal fun orderedMessages(messages: List<Message>): List<Message> {
+    var previous = 0L
+    var unsorted = false
+    for (message in messages) {
+        // A missing timestamp does not mean the message predates the conversation.
+        if (message.timestamp <= 0L) return messages
+        if (message.timestamp < previous) unsorted = true
+        previous = message.timestamp
+    }
+    return if (unsorted) messages.sortedBy { it.timestamp } else messages
+}
 
 // Construct only while searching. Indexes refer to the displayed order (newest first).
 internal class MessageSearch(messages: List<Message>) {

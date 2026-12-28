@@ -4,9 +4,9 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 
 [English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
-## [Downloads v0.5.0](https://github.com/limaenz/central-app/releases/tag/v0.5.0)
+## [Downloads v0.6.0](https://github.com/limaenz/central-app/releases/tag/v0.6.0)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.5.0/central-app-v0.5.0-firefox.zip) · [Ponte e código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.5.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.5.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-firefox.zip) · [Ponte](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-bridge.zip) · [Código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.0/SHA256SUMS)
 
 A lupa do chat pesquisa por autor e texto nas mensagens já carregadas. Use as setas para percorrer os resultados sem perder o contexto. Ao fechar a busca, você volta ao ponto de leitura.
 
@@ -32,12 +32,16 @@ _Conversa e busca com mensagens fictícias._
 
 O Android guarda uma cópia criptografada da lista do Teams e das mensagens já carregadas. Você pode fechar o app e voltar a ler e pesquisar essas conversas sem rede ou computador. O armazenamento é limitado a 5 MiB. Mensagens inéditas e envios dependem da sessão conectada. Consulte os [limites do histórico local](docs/INSTALACAO.md#uso-diário).
 
-A Central usa os controles e os dados renderizados pelas páginas, sem Microsoft Graph. As listas de conversas e e-mails mostram primeiro as atividades mais recentes. O histórico do Teams vai da mensagem mais antiga à mais recente e abre no fim da conversa. Horários do Outlook que chegam sem fuso aparecem como informados pela caixa. A lista indica também quando a última sincronização de uma origem ficou desatualizada. A interface segue o idioma do aparelho e está disponível em português, inglês e espanhol.
+A Central usa os controles e os dados renderizados pelas páginas, sem Microsoft Graph. As listas de conversas e e-mails mostram primeiro as atividades mais recentes. O histórico do Teams vai da mensagem mais antiga à mais recente e abre no fim da conversa. Horários do Outlook que chegam sem fuso aparecem como informados pela caixa. A lista, a conversa e o e-mail abertos se atualizam automaticamente. Confira o horário da última leitura de cada serviço sem alternar filtros. A interface segue o idioma do aparelho e está disponível em português, inglês e espanhol.
 
 ## Comece por aqui
 
-1. Baixe no [GitHub Releases](https://github.com/limaenz/central-app/releases/latest) o APK assinado e o ZIP da extensão. Use o código da ponte da mesma tag. O guia explica como conferir os downloads.
-2. No computador com Python 3.11 ou superior, descompacte e carregue a extensão, registre o Native Messaging no navegador e execute a ponte no seu perfil de usuário.
+1. Baixe no [GitHub Releases](https://github.com/limaenz/central-app/releases/latest) o APK assinado, o ZIP da extensão e o ZIP da ponte da mesma versão. O guia explica como conferir os downloads.
+2. No computador com Python 3.11 ou superior, extraia os ZIPs em pastas separadas e carregue a extensão. Na pasta que contém `bridge/`, registre a extensão e inicie a ponte com um comando. Substitua o ID pelo mostrado no navegador.
+
+   - Chrome no Linux — `python3 -m bridge install-host --browser chrome --extension-id ID_DA_EXTENSAO --serve`
+   - Edge no Windows — `py -3 -m bridge install-host --browser edge --extension-id ID_DA_EXTENSAO --serve`
+
 3. Abra as abas autenticadas do Teams e do Outlook. No menu da extensão, selecione **Usar esta aba** em cada origem.
 4. Pareie pelo convite da rede privada Tailscale ou por HTTPS na rede local. No Android, confirme **Conectado ao computador** e confira o estado das duas origens.
 

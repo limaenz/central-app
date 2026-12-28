@@ -57,6 +57,12 @@ def issue_pairing_code(db):
     return code
 
 
+def revoke_all(db):
+    with db:
+        db.execute("DELETE FROM pairing")
+        return db.execute("DELETE FROM devices").rowcount
+
+
 class State:
     def __init__(self, path):
         self.lock = threading.RLock()
@@ -117,9 +123,8 @@ class State:
             return self.db.execute("SELECT 1 FROM devices WHERE digest=?", (digest(token),)).fetchone() is not None
 
     def revoke_devices(self):
-        with self.lock, self.db:
-            result = self.db.execute("DELETE FROM devices")
-            return result.rowcount
+        with self.lock:
+            return revoke_all(self.db)
 
     def source_identity(self, source):
         with self.lock:
@@ -158,7 +163,7 @@ class State:
             return True
         return False
 
-    def record_snapshot(self, source, items, *, mode=None, context=None, binding=None, arrival_allowed=False):
+    def record_snapshot(self, source, items, *, mode=None, context=None, binding=None, arrival_allowed=False, covered=None):
         now = now_ms()
         with self.lock, self.db:
             if not binding and self._setting(f"binding:{source}"):
@@ -172,6 +177,8 @@ class State:
                     legacy=mode is None and binding is None, baseline=baseline,
                     allow_explicit_arrival=mode == "monitor" and arrival_allowed and not binding_changed,
                 )
+            if covered and context and binding:
+                self._drop_missing(source, context, covered, {item["id"] for item in items})
             if source == "teams":
                 self._keep_list_order([item["id"] for item in items], now)
             # An empty filtered tab is still a valid initial snapshot.
@@ -179,6 +186,13 @@ class State:
             self._save_setting(f"snapshot:{source}", str(now))
             self._prune(now)
             return now
+
+    def _drop_missing(self, source, context, covered, present):
+        """The browser read this folder without gaps down to [covered]. What is absent was deleted or moved."""
+        rows = self.db.execute("SELECT id,metadata FROM items WHERE source=? AND context=?", (source, context)).fetchall()
+        gone = [(row["id"],) for row in rows
+                if row["id"] not in present and (json.loads(row["metadata"]).get("civilTime") or "") > covered]
+        self.db.executemany("DELETE FROM items WHERE id=?", gone)
 
     def _keep_list_order(self, ids, now):
         """Teams lists recent chats first but may hide their time. Those chats keep the order of its list."""

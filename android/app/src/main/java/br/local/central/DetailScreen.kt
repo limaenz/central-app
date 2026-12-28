@@ -97,16 +97,24 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
             }
             LaunchedEffect(Unit) { focus.requestFocus() }
         } else {
-            ThreadHeader(item, back) { searching = true }
+            ThreadHeader(item, detail.syncedAt, back) { searching = true }
         }
         val paused = teams && (!connected || state.sources[Source.Teams] != "ready" ||
             detail.error == R.string.chat_sync_paused)
+        // Avoid inserting and removing a 40 dp banner during a quick cache check.
+        val checking = detail.cached && detail.loading && !paused
+        var slow by remember(checking) { mutableStateOf(false) }
+        if (checking) LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(350)
+            slow = true
+        }
         val notice = when {
             detail.error != null && detail.error != R.string.chat_sync_paused -> detail.error
             paused && messages.isNotEmpty() -> R.string.chat_last_sync
             paused -> R.string.chat_sync_paused
             !detail.loading && detail.hasNewerActivity() -> R.string.chat_newer_activity
-            detail.cached -> if (detail.loading) R.string.chat_updating else R.string.chat_last_sync
+            slow -> R.string.chat_updating
+            detail.cached && !detail.loading -> R.string.chat_last_sync
             else -> null
         }
         if (notice != null) {
@@ -185,7 +193,7 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
 }
 
 @Composable
-private fun ThreadHeader(item: InboxItem, back: () -> Unit, search: () -> Unit) {
+private fun ThreadHeader(item: InboxItem, syncedAt: Long, back: () -> Unit, search: () -> Unit) {
     val teams = item.source == Source.Teams
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(end = 6.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -197,7 +205,8 @@ private fun ThreadHeader(item: InboxItem, back: () -> Unit, search: () -> Unit) 
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(if (teams) item.title else item.metadata.sender ?: item.source.title, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(listOfNotNull(item.source.title, item.metadata.folder ?: item.metadata.section)
+            val checked = if (syncedAt > 0L) rememberShortClock().snapshot(syncedAt) else null
+            Text(listOfNotNull(item.source.title, checked, item.metadata.folder ?: item.metadata.section)
                 .filterNot { it == item.title }.distinct().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         }
@@ -251,8 +260,13 @@ private fun MailBody(message: Message) {
         val caption = listOf(author, formatTime(message.timestamp)).filter(String::isNotBlank).joinToString(" · ")
         if (caption.isNotBlank()) Text(caption, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SelectionContainer {
+        if (message.text.isNotBlank()) SelectionContainer {
             Text(message.text, modifier = Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
+        message.images.forEachIndexed { index, preview ->
+            if (preview.isNotEmpty()) key(index, preview) { ChatImage(preview) { null } }
+        }
+        if (message.text.isBlank() && message.images.all(String::isEmpty)) Text(stringResource(R.string.mail_picture_only),
+            Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

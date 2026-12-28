@@ -8,6 +8,10 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -224,6 +228,33 @@ class BridgeTest {
             val original = api.inbox(1)
             assertTrue(original === api.inbox(1))
             assertEquals(2L, api.inbox(2).cursor)
+        }
+    }
+
+    @Test fun liveWaitUsesAuthenticatedRevisionAndLocalWakeInterruptsIt() {
+        val revision = "a".repeat(32)
+        var waits = 0
+        fixture({ request ->
+            check(request.getHeader("Authorization") == "Bearer test")
+            if (request.path == "/v1/inbox?after=1") {
+                MockResponse().setBody("""{"revision":"$revision","cursor":1,"items":[],"updates":{},"sources":{}}""")
+            } else {
+                check(request.path == "/v1/changes?revision=$revision&seconds=20")
+                waits++
+                MockResponse().setBody("{}").apply {
+                    if (waits == 2) setHeadersDelay(2, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+        }) { url ->
+            runBlocking {
+                val api = Bridge(Endpoint.parse(url, false), "test")
+                val wake = Channel<Unit>(Channel.CONFLATED)
+                api.inbox(1)
+                withTimeout(1500) { api.awaitChange(wake, 20) }
+                launch { delay(200); wake.send(Unit) }
+                withTimeout(1000) { api.awaitChange(wake, 20) }
+                assertEquals(2, waits)
+            }
         }
     }
 

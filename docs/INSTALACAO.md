@@ -4,39 +4,40 @@ Use um computador Linux ou Windows com Python 3.11 ou superior e o navegador que
 
 ## 1. Prepare os arquivos
 
-Na [página de releases](https://github.com/limaenz/central-app/releases), escolha a versão. Baixe o APK assinado, o ZIP Chromium ou Firefox e o arquivo `SHA256SUMS`. Baixe também o **Source code** da mesma tag e extraia o código no computador. Use os ativos e o código da mesma versão. Para a [versão 0.1.0](https://github.com/limaenz/central-app/releases/tag/v0.1.0), consulte as [instruções da tag](https://github.com/limaenz/central-app/tree/v0.1.0#instalação).
+Na [página de releases](https://github.com/limaenz/central-app/releases), escolha a versão. Baixe o APK assinado, o ZIP da ponte (`-bridge.zip`), o ZIP do navegador (Chromium ou Firefox) e o arquivo `SHA256SUMS`. Extraia a ponte numa pasta permanente, separada da extensão. A ponte usa a biblioteca padrão do Python. Até a 0.5.0, extraia o **Source code** da mesma tag para obter a ponte. Para a [versão 0.1.0](https://github.com/limaenz/central-app/releases/tag/v0.1.0), consulte as [instruções da tag](https://github.com/limaenz/central-app/tree/v0.1.0#instalação).
 
-Para verificar todos os downloads numa pasta que contenha o APK, ambos os ZIPs e `SHA256SUMS`, use `sha256sum -c SHA256SUMS` no Linux. Para verificar apenas um ativo, execute `sha256sum ARQUIVO` no Linux ou `Get-FileHash -Algorithm SHA256 ARQUIVO` no PowerShell, e compare com a linha daquele arquivo em `SHA256SUMS`.
+Para verificar todos os downloads numa pasta que contenha o APK, os três ZIPs e `SHA256SUMS`, use `sha256sum -c SHA256SUMS` no Linux. Para verificar apenas um ativo, execute `sha256sum ARQUIVO` no Linux ou `Get-FileHash -Algorithm SHA256 ARQUIVO` no PowerShell, e compare com a linha daquele arquivo em `SHA256SUMS`.
 
 Abra o APK no telefone e siga a confirmação de instalação do Android. O APK da release e o APK de desenvolvimento são pacotes distintos. Para compilar a partir do código, siga o [guia de contribuição](../CONTRIBUTING.md).
 
 ### Atualização de uma instalação existente
 
-Instale o novo APK oficial sobre o anterior, sem apagar os dados da Central. No Chromium, mantenha a pasta da extensão, substitua os arquivos pela versão nova e use **Recarregar**. Confira o ID e o vínculo das abas. Atualize o código da ponte, refaça o registro do host se o caminho mudou e reinicie o serviço. No Firefox, carregue a versão temporária novamente.
+Instale o novo APK oficial sobre o anterior, sem apagar os dados da Central. No Chromium, mantenha a pasta da extensão, substitua os arquivos pela versão nova. Se a versão instalada for a 0.5.0 ou anterior, clique em **Recarregar** uma vez. A partir da 0.6.0, a extensão detecta a troca de versão e se recarrega em até 30 segundos. Confira o ID e o vínculo das abas. Pare a ponte, atualize a pasta `bridge/` no mesmo caminho e reinicie o serviço. Um registro existente com caminho ou ID diferente impede a substituição automática. No Firefox, carregue a versão temporária novamente.
 
 ## 2. Prepare a extensão e a ponte
 
 1. Descompacte o ZIP da extensão em uma pasta permanente. No Chrome ou Chromium, abra `chrome://extensions`. No Edge, abra `edge://extensions`. Ative o modo do desenvolvedor, clique em **Carregar sem compactação** e selecione a pasta do `manifest.json`.
-2. Consulte o ID em **Identificação para instalação**, no menu da extensão. Na raiz do código da release, registre o host do navegador. Use a opção `--browser` correspondente à instalação.
+2. Consulte o ID em **Identificação para instalação**, no menu da extensão. Abra o terminal na pasta que contém `bridge/`. Substitua `ID_DA_EXTENSAO` pelo ID copiado. Use a opção `--browser` correspondente à instalação.
 
    **Chrome no Linux**
 
    ```sh
-   python3 -m bridge install-host --browser chrome --extension-id ID_DA_EXTENSAO
-   python3 -m bridge serve
+   python3 -m bridge install-host --browser chrome --extension-id ID_DA_EXTENSAO --serve
    ```
 
    **Edge no Windows**
 
    ```powershell
-   py -3 -m bridge install-host --browser edge --extension-id ID_DA_EXTENSAO
-   py -3 -m bridge serve
+   py -3 -m bridge install-host --browser edge --extension-id ID_DA_EXTENSAO --serve
    ```
+
+   Mantenha o terminal aberto. A opção `--serve` inicia a ponte em `127.0.0.1:8787`. Para iniciar novamente, use `python3 -m bridge serve` ou `py -3 -m bridge serve`. Para Wi-Fi local com certificado próprio ou se já usa um serviço, omita `--serve` e siga a seção correspondente.
 
    Use `--browser chromium` para Chromium no Linux. Se o navegador procura Native Messaging em outro diretório, use `--manifest-dir` com esse diretório no Linux. Se o instalador informar que falta permissão de execução, use `chmod u+x bridge/native_host.py` na raiz do código e rode o registro de novo. No Windows, o comando registra o host no perfil do usuário atual.
 
-3. No Firefox, a instalação do pacote é temporária. Em `about:debugging#/runtime/this-firefox`, selecione a instalação de extensão temporária e escolha o `manifest.json` da variante Firefox. No Linux, registre com `python3 -m bridge install-host --browser firefox`. Carregue a extensão de novo após fechar o navegador.
-4. No mesmo perfil, abra e autentique as abas do Teams e do Outlook. Abra o menu da extensão em cada aba e pressione **Usar esta aba**. Conceda as permissões solicitadas para as duas origens. Mantenha a ponte em execução e confira no menu se as abas estão vinculadas.
+3. No Firefox, a instalação do pacote é temporária. Em `about:debugging#/runtime/this-firefox`, selecione a instalação de extensão temporária e escolha o `manifest.json` da variante Firefox. No Linux, registre com `python3 -m bridge install-host --browser firefox --serve`. Carregue a extensão de novo após fechar o navegador.
+4. No mesmo perfil, abra e autentique as abas do Teams e do Outlook. Abra o menu da extensão em cada aba e pressione **Usar esta aba**. Conceda as permissões solicitadas para as duas origens. Mantenha a ponte em execução e confira no menu se as abas estão vinculadas. Isso é feito uma vez: ao reabrir o navegador, a extensão vincula de novo a aba de cada site que você permitiu, em até 30 segundos. Configure o navegador para continuar de onde parou, e as abas voltam junto com ele.
+5. No Teams, em **Configurações → Chats e canais**, ligue **Mostrar pré-visualizações de mensagens** e **Mostrar carimbos de data/hora**. A lista da Central usa essas informações para mostrar a prévia, ordenar pela hora e avisar de mensagens novas. Pastas recolhidas no Teams não entram na lista.
 
 Mantenha o código extraído e a pasta descompactada da extensão nos locais usados no registro. O caminho da pasta pode afetar o ID de uma extensão Chromium carregada sem compactação. Mais detalhes no [guia da extensão](../extension/README.md).
 
@@ -101,12 +102,13 @@ Para distribuir uma versão própria do app, defina o identificador e a assinatu
 - **Desconectar** encerra a consulta, o T3 Code e os avisos no Android. Em modo Tailscale, a Central também solicita a desconexão do cliente oficial. Isso pode afetar outros apps que usam a mesma VPN. **Conectar** retoma a consulta e pode recuperar os avisos que a ponte registrou na janela de até 24 horas.
 - **Pausar extensão** interrompe observação, leitura e envio das abas na extensão. O computador precisa continuar com a ponte e as abas disponíveis para acompanhar atividade enquanto o Android está pausado.
 - Para proteger o conteúdo no celular, ligue **Exigir desbloqueio** em **Configurações**. A Central passa a pedir biometria ou PIN ao abrir e depois de um minuto fora dela.
+- Os horários no topo mostram a última leitura de cada página pela ponte, inclusive quando não há mensagens novas. Uma mudança recebida pela ponte libera imediatamente a consulta do celular. Sem mudança, a Central confere a caixa a cada 8 segundos em uso ou 20 segundos em segundo plano. Pontes anteriores continuam funcionando por consulta periódica.
 - Puxe a lista para baixo, ou use o menu do topo, para atualizar a origem selecionada ou ambas em **Todos**. Em **Configurações**, no mesmo menu, veja a última sincronização de cada serviço.
 - A lista recente do Teams e os históricos que você abrir ficam disponíveis mesmo ao reiniciar o app sem rede. A Central mostra a prévia identificada quando ainda não recebeu mensagens dessa conversa. A busca dentro do chat usa as mensagens carregadas no celular.
 - A cópia local guarda até 200 entradas da lista e até 160 mensagens por conversa, com no máximo 64 históricos e 5 MiB de arquivos no total. O app remove primeiro os históricos gravados há mais tempo. Ele não baixa anexos. A quantidade disponível pode ser menor se o Teams só renderizou uma parte da conversa.
-- Ao reabrir um chat, a Central mostra a cópia local enquanto confere o histórico. Com o app em primeiro plano, tenta recuperar a origem vinculada se o navegador a suspender ou a ponte perder contato. Os intervalos aumentam de 1 a 5 minutos se a falha persistir. A Central mantém a sessão de login sob seu controle.
+- Ao reabrir um chat, a Central mostra a cópia local enquanto confere o histórico. Com o serviço ligado, mesmo em segundo plano, tenta recuperar a origem vinculada se o navegador a suspender ou a ponte perder contato. Os intervalos aumentam de 10 segundos a 2 minutos se a falha persistir. A Central mantém a sessão de login sob seu controle.
 - Toque em uma imagem do Teams para abri-la em tela cheia. Use dois dedos para ampliar até 6× e arraste para ler os detalhes. O toque duplo alterna entre ampliar e ajustar à tela. Toque na porcentagem para voltar a 100% ou na imagem para ocultar os controles. A Central omite a arte de prévia dos links. Uma imagem que o navegador não permite ler recebe um aviso.
-- Receber mensagens inéditas, buscar na origem, carregar páginas ainda não salvas e enviar respostas dependem da sessão conectada. A leitura do histórico não ativa a aba. Atualizar uma origem suspensa manualmente pelo celular pode reativar a aba por um instante.
+- Receber mensagens inéditas, buscar na origem, carregar páginas ainda não salvas e enviar respostas dependem da sessão conectada. A verificação periódica do histórico não ativa a aba. Abrir um item ou atualizar uma origem pelo celular pode mostrar a aba por um instante, se ela estiver suspensa ou parada.
 - Desconectar preserva o histórico. Remover ou substituir o pareamento, detectar uma autorização inválida, sair da conta do Teams ou trocar seu vínculo apaga as cópias locais. A Central só detecta mudanças remotas quando consegue se comunicar com a ponte.
 - No Teams, toque na lupa para buscar por autor ou texto nas mensagens carregadas. Use **Carregar anteriores** para ampliar o histórico. A seta flutuante leva às mensagens recentes.
 - Ao enviar, aguarde a confirmação do Teams. Se a confirmação não chegar, confira a conversa antes de liberar outro envio. Editar o rascunho durante a espera preserva o novo texto.
@@ -118,7 +120,7 @@ Para distribuir uma versão própria do app, defina o identificador e a assinatu
 | Sintoma | O que verificar |
 | --- | --- |
 | A extensão está sem ponte | Confirme que a ponte está rodando no perfil do navegador e confira o ID registrado. Se você mudou o local do código ou da extensão e o registro informar que há um cadastro diferente, faça uma cópia do manifesto local indicado, retire o cadastro antigo desse caminho e registre a instalação atual. |
-| A Central está conectada e falta uma origem | Veja o estado e a última atualização da origem no app. Ative a aba se o navegador a congelou ou descartou, confirme a sessão e vincule novamente pelo menu da extensão se necessário. |
+| A Central está conectada e falta uma origem | Veja o estado e a última atualização da origem no app. A Central tenta recuperar abas congeladas ou descartadas. Se a falha continuar, confirme a sessão e mantenha uma só aba de cada produto. Com duas abas do mesmo produto, a extensão espera você escolher uma pelo menu. |
 | Um convite é recusado | Confira o endereço e gere um novo convite. O código expira, só pode ser usado uma vez e é substituído quando outro é emitido. |
 | A conexão HTTPS falha | Confira as portas da ponte e do Serve, o certificado e as regras de acesso. Na rede local, confira também se o nome do computador resolve para o IP alcançável pelo telefone. |
 | O app não encontra um item antigo | A busca sincronizada segue o recorte que as abas renderizaram e a janela de retenção da ponte. Use a busca na origem quando a ação estiver disponível para aquela aba. |

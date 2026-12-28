@@ -7,6 +7,16 @@ import java.net.URI
 import java.time.LocalDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -116,6 +126,46 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
 
     private var lastInbox: Pair<String, InboxPage>? = null
 
+    private var revision: String? = null
+
+    // This wait carries no inbox data and never holds the inbox mutex. Local network
+    // changes and foreground transitions cancel it immediately, even on a dead route.
+    internal suspend fun awaitChange(wake: ReceiveChannel<Unit>, seconds: Int) {
+        val since = revision
+        if (since == null || token == null) {
+            withTimeoutOrNull(seconds * 1000L) { wake.receive() }
+            return
+        }
+        val request = Request.Builder().url("${endpoint.url}/v1/changes?revision=$since&seconds=$seconds")
+            .header("Authorization", "Bearer $token").build()
+        val call = changeClient.newCall(request)
+        val ready = CompletableDeferred<Boolean>()
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { ready.complete(false) }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { ready.complete(it.code == 200) }
+            }
+        })
+        try {
+            select<Unit> {
+                wake.onReceive { }
+                ready.onAwait { ok ->
+                    if (!ok) withTimeoutOrNull(1_000L) { wake.receive() }
+                }
+            }
+        } finally {
+            call.cancel()
+        }
+    }
+
+    private companion object {
+        val changeClient by lazy {
+            OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
+                .connectTimeout(5, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS).build()
+        }
+    }
+
     suspend fun inbox(cursor: Long): InboxPage {
         val prior = lastInbox?.takeIf { it.second.cursor == cursor }
         var tag: String? = null
@@ -125,7 +175,7 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
             if (error.status == 304 && prior != null) return prior.second
             throw error
         }
-        val items = json.getJSONArray("items").objects { it.asItem() }
+        val items = withContext(Dispatchers.Default) { json.getJSONArray("items").objects { it.asItem() } }
         val sources = json.getJSONObject("sources")
         val updates = json.getJSONObject("updates")
         val details = json.optJSONObject("sourceDetails")
@@ -140,6 +190,7 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
             }.toMap(), json.optJSONArray("capabilities").strings().toSet(), json.stringOrNull("itemId"),
             json.stringOrNull("itemBinding"),
         ).also { page ->
+            revision = json.optString("revision").takeIf { it.matches(Regex("[a-f0-9]{32}")) }
             // Never replay an event-bearing response as a new notification.
             lastInbox = tag?.takeIf { page.teams == 0 && page.outlook == 0 }?.let { it to page }
         }
@@ -175,11 +226,14 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
             if (probe != null) put("probe", probe)
             if (binding != null) put("binding", binding)
         })
-        return HistoryPage(json.getJSONArray("messages").objects { row ->
-            Message(row.getString("id"), row.optString("author"), row.getString("text"),
-                row.optLong("timestamp"), row.optBoolean("own"), row.optJSONArray("images").previews(
-                    row.getString("text"), row.optBoolean("inlineOnly")), row.optBoolean("expandable"))
-        }, json.stringOrNull("before"), json.optBoolean("monitored"))
+        val messages = withContext(Dispatchers.Default) {
+            json.getJSONArray("messages").objects { row ->
+                Message(row.getString("id"), row.optString("author"), row.getString("text"),
+                    row.optLong("timestamp"), row.optBoolean("own"), row.optJSONArray("images").previews(
+                        row.getString("text"), row.optBoolean("inlineOnly")), row.optBoolean("expandable"))
+            }
+        }
+        return HistoryPage(messages, json.stringOrNull("before"), json.optBoolean("monitored"))
     }
 
     suspend fun image(id: String, binding: String, messageId: String, index: Int, edge: Int): String? =

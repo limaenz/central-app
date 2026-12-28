@@ -93,6 +93,15 @@ class ApiHandler(BaseHTTPRequestHandler):
             return 200, {"token": token}
 
         self.authenticate()
+        if method == "GET" and path == "/v1/changes":
+            query = parse_qs(url.query)
+            revision = query.get("revision", [""])[0]
+            seconds = query.get("seconds", [""])[0]
+            if len(revision) != 32 or any(c not in "0123456789abcdef" for c in revision) or seconds not in ("8", "20"):
+                raise InvalidMessage("Espera inválida.")
+            changed = router.wait_for_change(revision, int(seconds))
+            self.authenticate()
+            return 200, {"changed": changed}
         if method == "GET" and path == "/v1/inbox":
             after = parse_qs(url.query).get("after", ["0"])[0]
             if len(after) > 18 or not after.isascii() or not after.isdecimal():

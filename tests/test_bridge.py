@@ -175,6 +175,25 @@ class BridgeTest(unittest.TestCase):
             time.sleep(0.03)
         self.fail(f"Estado não atingido: {result}")
 
+    def test_live_wait_handles_both_sources_and_changes_before_registration(self):
+        token = self.pair()
+        host = self.attach_browser(lambda *_: None)
+        revision = self.request("/v1/inbox", token=token)[1]["revision"]
+        self.assertEqual(self.request("/v1/changes")[0], 401)
+        self.assertEqual(self.request("/v1/changes?seconds=99", token=token)[0], 400)
+        for source in ("teams", "outlook"):
+            path = f"/v1/changes?revision={revision}&seconds=8"
+            results = []
+            waiter = threading.Thread(target=lambda: results.append(self.request(path, token=token)))
+            waiter.start()
+            time.sleep(0.1)
+            self.assertTrue(waiter.is_alive())
+            self.snapshot(host, source, "nova")
+            waiter.join(2)
+            self.assertEqual(results, [(200, {"changed": True})])
+            self.assertEqual(self.request(path, token=token), results[0])
+            revision = self.request("/v1/inbox", token=token)[1]["revision"]
+
     def test_inbox_validators_require_auth_and_change_with_the_snapshot(self):
         headers = {"Authorization": "Bearer " + self.pair()}
         url = self.url + "/v1/inbox?after=1"
@@ -195,6 +214,10 @@ class BridgeTest(unittest.TestCase):
         with urlopen(Request(url, headers=headers), timeout=6) as response:
             self.assertNotEqual(response.headers["ETag"], headers["If-None-Match"])
             self.assertEqual(json.load(response)["items"][0]["id"], TEAMS)
+
+    def test_revocation_invalidates_an_unused_invitation_even_without_devices(self):
+        subprocess.run(["python3", "-m", "bridge", "revoke-all"], env=self.env, cwd=ROOT, check=True, capture_output=True)
+        self.assertEqual(self.request("/v1/pair", {"code": self.code})[0], 401)
 
     def test_pairing_catch_up_history_and_idempotent_reply(self):
         commands = []
@@ -512,7 +535,7 @@ class FrozenSearchTest(unittest.TestCase):
             self.router.history(TEAMS, None, "binding-2")
 
     def test_frozen_search_retains_only_the_source_and_binding_previously_verified(self):
-        for source, item in (("outlook", OUTLOOK), ("teams", TEAMS)):
+        for source in ("outlook", "teams"):
             with self.subTest(source=source):
                 self.snapshot("ready", source=source, mode="baseline", search=True)
                 self.snapshot("frozen", source=source)
@@ -523,7 +546,7 @@ class FrozenSearchTest(unittest.TestCase):
                 self.assertEqual(self.peer.commands[-1]["source"], source)
                 self.assertEqual(self.peer.commands[-1]["binding"], "binding-1")
                 with self.assertRaises(BrowserError):
-                    self.router.history(item, None, "binding-1")
+                    self.router.history(TEAMS, None, "binding-1", probe="last")
                 with self.assertRaises(BrowserError):
                     self.router.search(source, "test query", "stale-binding")
                 self.snapshot("frozen", source=source, search=False)
@@ -531,6 +554,40 @@ class FrozenSearchTest(unittest.TestCase):
                 with self.assertRaises(BrowserError):
                     self.router.search(source, "test query", "binding-1")
         self.assertEqual(len(self.peer.commands), 2)
+
+    def test_opening_an_item_wakes_a_sleeping_page_of_the_same_binding(self):
+        self.peer.call = lambda request, timeout: self.peer.commands.append(request) or {
+            "ok": True, "result": {"messages": [], "before": None}}
+        for source, item in (("outlook", OUTLOOK), ("teams", TEAMS)):
+            for status in ("frozen", "discarded"):
+                with self.subTest(source=source, status=status):
+                    self.snapshot("ready", source=source, mode="baseline")
+                    self.snapshot(status, source=source)
+                    self.assertEqual(self.router.history(item, None, "binding-1")["messages"], [])
+                    with self.assertRaises(BrowserError):
+                        self.router.history(item, None, "binding-2")
+            self.snapshot("signed_out", source=source)
+            with self.assertRaises(BrowserError):
+                self.router.history(item, None, "binding-1")
+        self.assertEqual(len(self.peer.commands), 4)
+
+    def test_mail_that_left_the_folder_leaves_the_list(self):
+        def mail(number, time):
+            return {"id": f"outlook:mail-number-{number}", "title": "Fictício", "preview": "", "timestamp": 0,
+                    "eventKey": str(number), "metadata": {"civilTime": f"2026-12-21T{time}"}}
+
+        listed = lambda: {item["id"][-1] for item in self.router.inbox(0)["items"]}
+        ready = {"mode": "baseline", "context": "inbox"}
+        self.snapshot("ready", **ready | {"items": [mail(1, "12:00"), mail(2, "11:00"), mail(3, "10:00"), mail(4, "09:00")]})
+        # A partial reading proves nothing about what it does not show.
+        self.snapshot("ready", **ready | {"items": [mail(1, "12:00")]})
+        self.assertEqual(listed(), set("1234"))
+        self.snapshot("ready", **ready | {"context": "archive", "covered": "2026-12-21T00:00", "items": []})
+        self.assertEqual(listed(), set("1234"))
+        self.snapshot("ready", **ready | {"covered": "2026-12-21T10:00", "items": [mail(1, "12:00"), mail(3, "10:00")]})
+        self.assertEqual(listed(), set("134"))
+        with self.assertRaises(InvalidMessage):
+            self.snapshot("ready", **ready | {"covered": "ontem"})
 
     def test_frozen_search_does_not_extend_to_unknown_binding_or_other_states(self):
         self.snapshot("frozen", search=True)

@@ -43,11 +43,12 @@ Um fork precisa de identificador e chave próprios. Assim o Android instala os d
 
 Para compilar sem o script, use `./gradlew :app:assembleDebug -Pcentral.applicationId=org.example.central`.
 
-Os quatro arquivos ficam em `dist/<tag>/`.
+Os cinco arquivos ficam em `dist/<tag>/`.
 
 - `central-app-<tag>.apk`
 - `central-app-<tag>-chromium.zip`
 - `central-app-<tag>-firefox.zip`
+- `central-app-<tag>-bridge.zip`
 - `SHA256SUMS`
 
 ## Verificar e publicar
@@ -60,12 +61,12 @@ test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$commit"
 gh release create "$tag" --verify-tag --draft --title "Central App $tag" \
   --notes-file "$notes_file" \
   "dist/$tag/central-app-$tag.apk" "dist/$tag/central-app-$tag-chromium.zip" \
-  "dist/$tag/central-app-$tag-firefox.zip" "dist/$tag/SHA256SUMS"
+  "dist/$tag/central-app-$tag-firefox.zip" "dist/$tag/central-app-$tag-bridge.zip" "dist/$tag/SHA256SUMS"
 ```
 
 Inclua `--prerelease` na criação apenas para uma versão de pré-lançamento. Ao publicar uma versão estável, marque-a como a versão mais recente.
 
-Confirme os quatro arquivos da release e compare uma cópia dos ativos com o manifesto local.
+Confirme os cinco arquivos da release e compare uma cópia dos ativos com o manifesto local.
 
 ```sh
 verification=$(mktemp -d)

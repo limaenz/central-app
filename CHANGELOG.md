@@ -1,5 +1,26 @@
 # Histórico de versões
 
+## [0.6.0](https://github.com/limaenz/central-app/releases/tag/v0.6.0) — 2026-12-28
+
+- A ponte tem ZIP próprio para Linux e Windows. O comando `install-host --serve` registra o navegador e inicia a ponte local.
+- O comando `revoke-all` invalida também os convites pendentes, mesmo quando nenhum aparelho está pareado.
+
+- A Central mantém a lista e a barra inferior no lugar ao abrir uma conversa ou um e-mail. A volta reaproveita a lista, e uma conferência rápida do histórico salvo deixa as mensagens na mesma posição.
+- A prévia atualizada aparece com uma transição curta. A lista dispensa uma segunda consulta nos filtros por serviço quando a caixa já está completa.
+- A lista recebe novas prévias sem precisar alternar entre abas ou filtros. O chat e o e-mail abertos acompanham novas mensagens e mostram o horário da última leitura.
+- A Central tenta restabelecer a conexão mais cedo, inclusive quando o computador ficou com o navegador em primeiro plano.
+- A ponte avisa o Android assim que recebe mudanças do Teams ou do Outlook, inclusive com a Central em segundo plano. A lista mostra a hora da última leitura de cada origem.
+- O Outlook reconhece respostas mais recentes na mesma conversa e novas entradas no topo que compartilham o minuto da anterior.
+- Ao ficar em segundo plano, a Caixa de Entrada do Outlook retoma o topo mesmo quando o navegador restaurou a posição de uma leitura antiga.
+- O Teams reconhece a troca do botão de envio ao preencher o texto e confirma novamente a conversa antes de enviar.
+- A extensão volta a vincular sozinha as abas do Teams e do Outlook quando o navegador ou o computador reinicia. Antes, era preciso abrir o menu da extensão em cada aba. A escolha de pausar também passa a valer após o reinício.
+- Abrir conversas e e-mails ficou rápido mesmo com o navegador em segundo plano. Antes, o navegador atrasava a leitura até o tempo se esgotar, ou congelava a aba.
+- A lista do Outlook traz cerca de 40 e-mails, em vez dos 7 ou 8 visíveis na tela, e retira os que foram apagados ou movidos. O nome da pasta não traz mais ícones nem contadores.
+- E-mails com etiqueta mostram remetente e assunto separados. Imagens enviadas no corpo aparecem no app, e um e-mail feito só de imagem externa explica isso, em vez de mostrar erro.
+- As conversas do Teams mostram autor, prévia, horário, pasta e estado de não lida. Mensagens novas geram aviso também nas conversas que não estão abertas no computador, exceto nas silenciadas.
+- A extensão se recarrega sozinha quando seus arquivos são trocados por outra versão.
+- Uma conversa sem prévia mostra os ícones na linha do nome.
+
 ## [0.5.0](https://github.com/limaenz/central-app/releases/tag/v0.5.0) — 2026-12-22
 
 ### T3 Code nativo

@@ -95,9 +95,15 @@ internal fun Detail.withPage(page: HistoryPage, older: Boolean): Detail {
 }
 
 internal fun Detail.needsSync(previous: CentralState, page: InboxPage): Boolean {
-    if (loading || item.source != Source.Teams || page.sources[Source.Teams] != "ready") return false
-    if (previous.connection != Connection.Connected || previous.sources[Source.Teams] != "ready") return true
+    if (loading || page.sources[item.source] != "ready") return false
     val updated = page.items.find { it.id == item.id && it.binding == item.binding }
+    if (item.source == Source.Outlook) {
+        // Reading a message can mark it as read. That alone must not reopen the panel.
+        return updated != null && (updated.preview != item.preview || updated.timestamp != item.timestamp ||
+            updated.metadata.civilTime != item.metadata.civilTime ||
+            (page.outlook > 0 && page.itemId == item.id && page.itemBinding == item.binding))
+    }
+    if (previous.connection != Connection.Connected || previous.sources[Source.Teams] != "ready") return true
     return (page.teams > 0 && page.itemId == item.id && page.itemBinding == item.binding) ||
         (updated != null && (updated.preview != item.preview || updated.timestamp != item.timestamp || updated.observedAt != item.observedAt))
 }

@@ -9,6 +9,7 @@ const SOURCES = ["teams", "outlook"];
 const { classify, parseId, validateCommand } = CentralContract;
 const { fixtureAllowed } = CentralConfig;
 let port;
+let reconnectDelay = 1000;
 let mutation = Promise.resolve();
 let tabActivation = Promise.resolve();
 const operations = new Map();
@@ -21,7 +22,11 @@ function serialize(action) {
 }
 
 async function load() {
-  return (await api.storage.session.get("selection")).selection ?? { enabled: false, sources: {} };
+  const { selection } = await api.storage.session.get("selection");
+  if (selection) return selection;
+  // Tab ids end with the browser session. Only the pause choice outlives it.
+  const { paused } = await api.storage.local.get("paused");
+  return { enabled: paused !== true, sources: {} };
 }
 
 function save(selection) {
@@ -69,7 +74,7 @@ function stoppedError() {
 }
 
 async function attach(binding, reset) {
-  const message = { central: "v3:start", name: binding.name, binding: binding.id, reset };
+  const message = { central: "v4:start", name: binding.name, binding: binding.id, reset };
   const existing = await api.tabs.sendMessage(binding.tabId, message, { frameId: 0 }).catch(() => null);
   if (existing?.binding === binding.id) return;
   // Older readers ignore the versioned handshake. Retire their observer
@@ -86,7 +91,9 @@ async function attach(binding, reset) {
 async function stopTab(binding) {
   if (!binding) return;
   const current = await api.tabs.get(binding.tabId).catch(() => null);
-  if (!current || current.frozen || current.discarded) return;
+  if (!current || current.discarded) return;
+  if (current.autoDiscardable === false) await api.tabs.update(current.id, { autoDiscardable: true }).catch(() => {});
+  if (current.frozen) return;
   await api.tabs.sendMessage(binding.tabId, { central: "stop" }, { frameId: 0 }).catch(() => {});
 }
 
@@ -120,6 +127,8 @@ async function updateTab(selection, source, tab, reset) {
     inactiveTabs.add(tab.id);
     state(source, "frozen", binding);
   } else {
+    // Only while linked: the browser keeps this page instead of unloading it to save memory.
+    if (tab.autoDiscardable === true) await api.tabs.update(tab.id, { autoDiscardable: false }).catch(() => {});
     const resumed = inactiveTabs.delete(tab.id);
     await attach(binding, reset || resumed);
   }
@@ -149,8 +158,32 @@ async function syncTabs(selection, reset) {
   }
 }
 
+// The popup asks for a site's permission when its tab is linked, and the browser
+// keeps it. After a restart that permission identifies the tab to link again.
+// With two matching tabs the choice stays with the person, in the popup.
+async function relink(selection) {
+  const missing = SOURCES.filter(source => !selection.sources[source]);
+  if (!missing.length) return;
+  const found = new Map(missing.map(source => [source, []]));
+  for (const tab of await api.tabs.query({})) {
+    const page = classify(tab.url, fixtureAllowed);
+    if (!found.has(page?.name) || tab.incognito) continue;
+    if (await api.permissions.contains({ origins: [`${page.origin}/*`] })) found.get(page.name).push({ tab, page });
+  }
+  let changed = false;
+  for (const [source, matches] of found) {
+    if (matches.length !== 1) continue;
+    const [{ tab, page }] = matches;
+    selection.sources[source] = { tabId: tab.id, origin: page.origin, name: source, id: crypto.randomUUID() };
+    changed = true;
+  }
+  if (changed) await save(selection);
+}
+
 async function ensureConnected(selection) {
-  if (!selection.enabled || !Object.keys(selection.sources).length) return;
+  if (!selection.enabled) return;
+  await relink(selection);
+  if (!Object.keys(selection.sources).length) return;
   const reconnecting = !port;
   if (reconnecting) {
     const connection = api.runtime.connectNative(HOST);
@@ -158,15 +191,24 @@ async function ensureConnected(selection) {
     connection.onDisconnect.addListener(() => {
       // Reading lastError avoids an unchecked Chrome error when the host is absent.
       void api.runtime.lastError;
-      if (port === connection) port = undefined;
+      if (port !== connection) return;
+      port = undefined;
+      // The alarm remains a fallback if Chromium suspends the worker.
+      setTimeout(() => {
+        if (!port) void serialize(async () => ensureConnected(await load())).catch(() => {});
+      }, reconnectDelay);
+      reconnectDelay = Math.min(30000, reconnectDelay * 2);
     });
-    connection.onMessage.addListener((message) => void command(connection, message));
+    connection.onMessage.addListener((message) => {
+      reconnectDelay = 1000;
+      void command(connection, message);
+    });
   }
   await syncTabs(selection, reconnecting);
 }
 
 async function dispatch(tabId, message) {
-  const result = await api.tabs.sendMessage(tabId, { central: "v3:command", command: message }, { frameId: 0 });
+  const result = await api.tabs.sendMessage(tabId, { central: "v4:command", command: message }, { frameId: 0 });
   if (typeof result?.ok !== "boolean") throw stoppedError();
   return result;
 }
@@ -207,6 +249,12 @@ async function waitForActiveSearchTab(binding, interrupted) {
 }
 
 async function searchInActiveTab(tab, binding, message) {
+  // A queued wake can outlive a navigation, a pause or a change of account.
+  const selected = await load();
+  const live = selected.sources[binding.name];
+  tab = await api.tabs.get(tab.id);
+  if (!selected.enabled || live?.id !== binding.id || live.signedOut || tab.discarded ||
+      !sameTab(live, { tab, url: tab.url })) throw stoppedError();
   const [previous] = await api.tabs.query({ active: true, windowId: tab.windowId });
   if (!previous) throw stoppedError();
 
@@ -262,29 +310,40 @@ async function command(connection, message) {
     let current = await api.tabs.get(binding.tabId);
     const activateForSearch = message.action === "search";
     const isRefresh = message.action === "refresh";
-    if (isRefresh && current.discarded && message.binding === binding.id) {
+    // Opening an item on the phone wakes its page, like a refresh. Periodic checks never do.
+    const reading = message.action === "history" && message.probe === undefined && message.binding === binding.id;
+    if ((isRefresh || reading) && current.discarded && message.binding === binding.id) {
       current = await restoreDiscarded(binding);
     }
-    if (isRefresh && message.automatic && current.frozen && !current.active &&
-        (await api.windows.get(current.windowId)).focused) throw stoppedError();
-    const canWake = isRefresh || (activateForSearch && binding.search === true);
+    // A frozen tab cannot run its reader. A verified refresh may wake it
+    // briefly even if the browser was the last focused window on the PC.
+    if (isRefresh && current.frozen && message.binding !== binding.id) throw stoppedError();
+    const canWake = isRefresh || reading || (activateForSearch && binding.search === true);
     if ((current.frozen && !canWake) || current.discarded ||
         !sameTab(binding, { tab: current, url: current.url })) throw stoppedError();
     try {
-      if (activateForSearch || (isRefresh && current.frozen)) {
+      if (activateForSearch || ((isRefresh || reading) && current.frozen)) {
         const activated = tabActivation.then(() => searchInActiveTab(current, binding, message));
         tabActivation = activated.catch(() => {});
         return await activated;
       }
-      if (isRefresh) await attach(binding, inactiveTabs.delete(binding.tabId));
-      return await dispatch(binding.tabId, message);
+      if (isRefresh || (reading && inactiveTabs.has(binding.tabId))) await attach(binding, inactiveTabs.delete(binding.tabId));
+      const { asleep, ...answer } = await dispatch(binding.tabId, message);
+      if (!asleep || !reading) return answer;
+      const shown = tabActivation.then(async () => {
+        const tab = await api.tabs.get(binding.tabId);
+        return tab.active ? answer : searchInActiveTab(tab, binding, message);
+      });
+      tabActivation = shown.catch(() => {});
+      const { asleep: _, ...retried } = await shown.catch(() => answer);
+      return retried;
     } catch {
       if (message.action === "reply") {
         return { ok: true, result: { state: "uncertain", error: "A aba mudou durante a operação." } };
       }
       // Reconnect a missing content listener once, without activating or
       // reloading the tab. No recovery path may replay a send.
-      if (message.action === "history" && source === "teams" && message.binding === binding.id) {
+      if (message.action === "history" && message.binding === binding.id) {
         const selected = await load();
         const live = selected.sources[source];
         const tab = await api.tabs.get(binding.tabId);
@@ -323,12 +382,14 @@ async function onPopup(message) {
       if (oldTab && !oldTab.frozen && !oldTab.discarded) await stopTab(old);
       selection.sources[page.name] = { tabId: current.id, origin: page.origin, name: page.name, id: crypto.randomUUID() };
       selection.enabled = true;
+      await api.storage.local.set({ paused: false });
       await save(selection);
       await ensureConnected(selection);
       return { ok: true };
     }
     case "pause":
       selection.enabled = false;
+      await api.storage.local.set({ paused: true });
       await save(selection);
       await Promise.all(SOURCES.map((source) => stopTab(selection.sources[source])));
       for (const source of SOURCES) state(source, "unavailable", selection.sources[source]);
@@ -336,6 +397,7 @@ async function onPopup(message) {
       return { ok: true };
     case "resume":
       selection.enabled = true;
+      await api.storage.local.set({ paused: false });
       await save(selection);
       await ensureConnected(selection);
       return { ok: true };
@@ -346,6 +408,10 @@ async function onPopup(message) {
 
 api.runtime.onMessage.addListener((message, sender, reply) => {
   if (!message || sender.id !== api.runtime.id) return false;
+  if (message.central === "nap") {
+    setTimeout(reply, 100, true);
+    return true;
+  }
   if (message.central === "snapshot") {
     void serialize(async () => {
       const selection = await load();
@@ -408,8 +474,19 @@ api.tabs.onUpdated.addListener((tabId, changes) => {
   }).catch(() => {});
 });
 
+// An unpacked extension keeps the old code in memory after its files change.
+async function reloadUpdated() {
+  if (operations.size) return;
+  const response = await fetch(api.runtime.getURL("manifest.json"), { cache: "no-store" });
+  const { version } = await response.json();
+  if (version && version !== api.runtime.getManifest().version && !operations.size) api.runtime.reload();
+}
+
 api.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === RECONNECT) void serialize(async () => ensureConnected(await load())).catch(() => {});
+  if (alarm.name !== RECONNECT) return;
+  void serialize(async () => ensureConnected(await load())).catch(() => {}).then(reloadUpdated).catch(() => {});
 });
+// Listening is enough: it starts this script with the browser, without a click.
+api.runtime.onStartup.addListener(() => {});
 void api.alarms.create(RECONNECT, { periodInMinutes: 0.5 });
 void serialize(async () => ensureConnected(await load())).catch(() => {});

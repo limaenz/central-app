@@ -98,6 +98,17 @@ def optional_bool(value, name):
     return value
 
 
+def civil_time(value):
+    civil = field(value, "civilTime", 16)
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", civil):
+        raise InvalidMessage("Horário local inválido.")
+    try:
+        datetime.fromisoformat(civil)
+    except ValueError as exc:
+        raise InvalidMessage("Horário local inválido.") from exc
+    return civil
+
+
 def metadata_result(value):
     if not isinstance(value, dict):
         raise InvalidMessage("Metadados inválidos.")
@@ -112,14 +123,7 @@ def metadata_result(value):
         if value.get(name) is not None:
             clean[name] = enum(value[name], name, values)
     if value.get("civilTime") is not None:
-        civil = field(value["civilTime"], "civilTime", 16)
-        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", civil):
-            raise InvalidMessage("Horário local inválido.")
-        try:
-            datetime.fromisoformat(civil)
-        except ValueError as exc:
-            raise InvalidMessage("Horário local inválido.") from exc
-        clean["civilTime"] = civil
+        clean["civilTime"] = civil_time(value["civilTime"])
     if value.get("categories") is not None:
         categories = value["categories"]
         if not isinstance(categories, list) or len(categories) > 40:
@@ -132,11 +136,13 @@ def snapshot_context(message):
     mode = message.get("mode")
     if mode is not None:
         enum(mode, "mode", SNAPSHOT_MODES)
+    covered = message.get("covered")
     return (
         mode,
         field(message.get("context"), "context", 500, optional=True),
         field(message.get("binding"), "binding", 200, optional=True),
         optional_bool(message.get("search"), "search"),
+        civil_time(covered) if covered is not None else None,
     )
 
 

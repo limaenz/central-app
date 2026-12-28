@@ -123,7 +123,7 @@ private suspend fun decodePhoto(encoded: String, limit: Int): ImageBitmap? = wit
 }
 
 @Composable
-private fun ChatImage(preview: String, loadImage: suspend (Int) -> String?) {
+internal fun ChatImage(preview: String, loadImage: suspend (Int) -> String?) {
     val label = stringResource(R.string.chat_image)
     var failed by remember { mutableStateOf(preview.isEmpty()) }
     var expanded by rememberSaveable { mutableStateOf(false) }

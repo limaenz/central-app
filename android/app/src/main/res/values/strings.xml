@@ -55,6 +55,7 @@
     <string name="image_fit">Fit to screen</string>
     <string name="chat_image">Image preview</string>
     <string name="chat_image_missing">Image · Preview unavailable</string>
+    <string name="mail_picture_only">This email is a picture hosted on another site. Open it on your computer to see it.</string>
     <string name="chat_updating">Updating messages…</string>
     <string name="chat_storage_failed">Could not save this chat offline.</string>
     <string name="chat_preview">Inbox preview</string>

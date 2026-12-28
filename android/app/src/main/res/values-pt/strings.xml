@@ -55,6 +55,7 @@
     <string name="image_fit">Ajustar à tela</string>
     <string name="chat_image">Prévia da imagem</string>
     <string name="chat_image_missing">Imagem · Prévia indisponível</string>
+    <string name="mail_picture_only">Este e-mail é uma imagem hospedada em outro site. Abra no computador para ver.</string>
     <string name="chat_updating">Atualizando mensagens…</string>
     <string name="chat_storage_failed">Não foi possível salvar a conversa offline.</string>
     <string name="chat_preview">Prévia da caixa de entrada</string>

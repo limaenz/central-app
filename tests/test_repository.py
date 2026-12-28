@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = {".png", ".jpg", ".jpeg", ".webp", ".jar", ".ico"}
 PRIVATE_FILES = re.compile(
-    r"(?:^|/)(?:\.env(?:\..+)?|local\.properties|id_(?:rsa|ed25519)|.+\.(?:jks|keystore|p12|pkcs12|pfx|pem|key|sqlite3?|db|log|har|apk))$",
+    r"(?:^|/)(?:\.env(?:\..+)?|local\.properties|id_(?:rsa|ed25519)|.+\.(?:jks|keystore|p12|pkcs12|pfx|pem|key|(?:sqlite3?|db)(?:-journal|-shm|-wal)?|log|har|apk|idsig|crx|pass|pyc))$",
     re.IGNORECASE)
 SECRETS = {
     "chave privada": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",

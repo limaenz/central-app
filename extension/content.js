@@ -3,7 +3,7 @@
 
   // A newer worker can replace the reader in place, without navigating Teams.
   const previousReader = globalThis.CentralContentLoaded;
-  if (previousReader?.revision === 3) return;
+  if (previousReader?.revision === 6) return;
   previousReader?.dispose?.();
 
   const api = globalThis.browser ?? globalThis.chrome;
@@ -16,12 +16,15 @@
   // after its text, without changing the last message ID.
   const imageStates = new WeakMap();
   const outlookFrontiers = new Map();
+  // Teams swaps the empty composer control for a different button after paste.
+  // Both controls must identify the same chat throughout the operation.
+  const threadSend = 'button:is([data-tid="sendMessageCommands-send"],[data-tid="newMessageCommands-send"])[data-track-thread-id]';
   const definition = {
     teams: {
       rows: '[data-tid="chat-list-item"],[data-tid="chat-list-item-button"],[role="treeitem"][data-conversation-id],[role="treeitem"][data-testid="list-item"][data-item-type="chat"],[role="treeitem"][data-testid="list-item"][data-item-type="muted-chat"]',
       directId: ["data-conversation-id", "data-chat-id"],
       title: '[data-tid="chat-list-item-title"],[data-tid="chat-list-item-name"],[role="text"]',
-      preview: '[data-tid="chat-list-item-preview"],[data-tid="chat-list-item-message-preview"]',
+      preview: '[data-tid="chat-list-item-preview"],[data-tid="chat-list-item-message-preview"],[data-testid="comfy-message"][id^="message-preview-chat-list-item_"]',
       latest: "data-last-message-id",
       list: '[data-tid="chat-list"],[data-tid="chat-list-container"]',
       liveList: '[role="tree"][data-tid="simple-collab-dnd-rail"]',
@@ -35,7 +38,7 @@
       author: '[data-tid="message-author"],[data-tid="message-author-name"]',
       own: '[data-is-own="true"],[data-tid="message-bubble-own"],.fui-ChatMyMessage',
       composer: '[data-tid="sendbox"][contenteditable=true],[data-tid="sendbox"] [contenteditable=true][role=textbox],[data-tid="ckeditor"][contenteditable=true],textarea[data-tid="sendbox"]',
-      send: 'button[data-tid="send-message-button"],button[data-tid="send-button"],button[data-tid="sendMessageCommands-send"]'
+      send: 'button[data-tid="send-message-button"],button[data-tid="send-button"],button[data-tid="sendMessageCommands-send"],button[data-tid="newMessageCommands-send"]'
     },
     outlook: {
       rows: '[role="option"][data-message-id],[role="option"][data-itemid],[role="option"][data-item-id],[data-testid="mail-list-item"],[role="option"][data-focusable-row][data-convid]',
@@ -60,6 +63,13 @@
   let activity;
   let searchInProgress = false;
   let searchGuard;
+  let release;
+  let gathering = null;
+  let gathered = null;
+  // Chats whose time moved forward while this reader watched the list.
+  const freshChats = new Map();
+  const mailLimit = 40;
+  const mailScroller = '[data-testid="virtuoso-scroller"]';
   const searchResults = '[role="region"][data-testid="search-results"],[role="region"][data-tid="search-results"]';
   const searchLabel = /^(?:pesquisar|buscar|procurar|search)$/iu;
   const outlookSearchLabel = /^(?:pesquise\s+(?:e-?mails?|mensagens)|search\s+(?:mail|e-?mails?|messages)|busca(?:r)?\s+(?:correos|mensajes))\b/iu;
@@ -118,14 +128,21 @@
     return date.toISOString().slice(0, 16);
   }
 
+  // Outlook puts the clean name before the counters, in the title of the folder itself.
+  function folderName(element) {
+    const label = element.title || element.querySelector("[title]")?.title || element.getAttribute("aria-label") || content(element);
+    return text(label.replace(/\p{Private_Use}/gu, " ").replace(/\s+-\s+\d[\d.,\s]*(?:itens|item|items|elementos?)(?:\s*\(.*)?$/iu, "")
+      .replace(/\s+(?:selecionad[oa]|selected|seleccionad[oa])(?:\s.*)?$/iu, "")
+      .replace(/\s+\d[\d.,]*\s+(?:n[ãa]o lid[oa]s?|unread|no le[ií]d[oa]s?)$/iu, ""), 180);
+  }
+
   const inboxName = /^(?:inbox|caixa de entrada|bandeja de entrada)(?:\s+\d+)?$/iu;
   const sentName = /^(?:sent items|itens enviados|elementos enviados)(?:\s+\d+)?$/iu;
 
   function outlookContext(current) {
     const route = /^\/mail\/(?:\d+\/)?(inbox|sentitems)(?:\/|$)/i.exec(location.pathname)?.[1]?.toLowerCase();
     const rail = matches(document, '[role="treeitem"][aria-selected="true"],[role="treeitem"][aria-current="page"]');
-    const folder = rail.length === 1 ? text(rail[0].querySelector('[title]')?.title ||
-      rail[0].getAttribute("aria-label") || content(rail[0]), 180) : "";
+    const folder = rail.length === 1 ? folderName(rail[0]) : "";
     const kind = inboxName.test(folder) || (!folder && route === "inbox") ? "inbox" :
       sentName.test(folder) || (!folder && route === "sentitems") ? "sentitems" : null;
     const context = folder || kind || (current.fixture ? "fixture" : "");
@@ -150,17 +167,22 @@
       const time = dates[0];
       metadata.civilTime = civilTime(time.title);
       metadata.timeMeaning = folder.kind === "inbox" ? "mail_received" : folder.kind === "sentitems" ? "message_sent" : "unknown";
-      // The current compact layout renders sender, subject, clock and preview as separate leaves.
-      const [sender, subject, clock, preview] = spans;
+      // The compact layout renders sender, subject, clock and preview as separate leaves.
+      // Category tags come before the sender, and an empty message has no preview.
+      const at = spans.indexOf(time);
+      const [sender, subject, preview] = [spans[at - 2], spans[at - 1], spans[at + 1]];
       const label = text(element.getAttribute("aria-label"), 2500);
-      if (spans.length === 4 && clock === time && sender.title &&
-          subject.parentElement !== preview.parentElement &&
-          [sender, subject, preview].every(span => label.includes(text(content(span))))) {
+      if (sender?.title && spans.length <= at + 2 && subject.parentElement !== preview?.parentElement &&
+          [sender, subject, preview].every(span => !span || label.includes(text(content(span))))) {
+        const tags = spans.slice(0, at - 2).map(tag => text(content(tag), 100));
+        if (tags.length) metadata.categories = [...new Set(tags)].slice(0, 10);
         metadata.sender ||= text(content(sender), 180);
         fields.title ||= text(content(subject), 180);
-        fields.preview ||= text(content(preview), 500);
+        fields.preview ||= preview ? text(content(preview), 500) : "";
       }
     }
+
+    if (/^(?:nenhuma visualiza[çc][ãa]o est[áa] dispon[íi]vel|no preview is available|no hay (?:ninguna )?vista previa disponible)\.?$/iu.test(fields.preview)) fields.preview = "";
 
     const labels = new Set([...element.querySelectorAll('button,[role="button"],[role="img"],[data-icon-name],i[title],svg[aria-label],img[alt]')]
       .filter(control => !control.closest('[hidden],[aria-hidden="true"]'))
@@ -186,10 +208,13 @@
   function teamsFields(element, current) {
     const metadata = {};
     if (element.getAttribute("data-item-type") === "muted-chat") metadata.muted = true;
-    const section = element.parentElement?.closest('[role="group"][aria-labelledby],[data-item-type="section"]');
+    if (element.matches('[role="treeitem"][data-testid="list-item"]')) {
+      metadata.readState = element.querySelector('[data-tid="unread"]') ? "unread" : "read";
+    }
+    const section = element.parentElement?.closest('[role="group"][aria-labelledby],[data-item-type="section"],[data-conversation-folder="true"]');
     if (section) {
       const label = section.getAttribute("aria-labelledby");
-      const heading = label && !label.includes(" ") ? document.getElementById(label) : section.querySelector('[role="heading"]');
+      const heading = label && !label.includes(" ") ? document.getElementById(label) : section.querySelector('[data-testid="conversation-folder-header"],[role="heading"]');
       const name = text(content(heading), 180);
       if (name && !element.contains(heading)) metadata.section = name;
     }
@@ -266,7 +291,9 @@
       const time = readTime(element);
       const last = spec.latest && element.getAttribute(spec.latest);
       if (time && name === "teams") metadata.timeMeaning = "last_activity";
-      const eventKey = last ? text(last, 200) : name === "outlook" ? id : current.fixture ? JSON.stringify([time, preview]) : null;
+      const eventKey = last ? text(last, 200) : name === "outlook" ?
+        (metadata.civilTime ? "mail:" + metadata.civilTime : id) : current.fixture ? JSON.stringify([time, preview]) :
+        time ? `at:${time}:${metadata.readState === "unread" ? "unread" : "read"}` : null;
       uniqueRows.set(id, { element, item: { id, source: name, title, preview, timestamp: time, eventKey, metadata } });
     }
     for (const id of duplicateIds) uniqueRows.delete(id);
@@ -282,8 +309,7 @@
 
   // Virtual lists discard rows outside their viewport. An offset is only a hint:
   // the same exact, unambiguous ID must be present again before any click.
-  function rememberOffsets(list, rows) {
-    const scroller = chatScroller(list);
+  function rememberOffsets(scroller, rows) {
     if (!scroller) return;
     const offset = scroller.scrollTop;
     for (const id of rows.keys()) {
@@ -293,10 +319,69 @@
     }
   }
 
+  function listScroller(current) {
+    const list = listFor(current);
+    if (!list) return null;
+    return current.name === "teams" ? chatScroller(list) : list.closest(mailScroller) ?? unique(list, mailScroller);
+  }
+
+  function scrollList(scroller, top) {
+    scroller.scrollTop = top;
+    // A hidden page changes its position but never reports it to the virtual list.
+    if (document.hidden) scroller.dispatchEvent(new Event("scroll"));
+    return scroller.scrollTop;
+  }
+
+  // Changes whenever the top of the mailbox or its counters change.
+  function mailMark(context, rows) {
+    const folder = matches(document, '[role="treeitem"][aria-selected="true"]');
+    return JSON.stringify([context, folder.length === 1 ? folder[0].title : "",
+      [...rows.values()].slice(0, 5).map(({ item }) => [item.id, item.metadata.readState, item.metadata.civilTime])]);
+  }
+
+  // Outlook renders only the rows that fit on its screen. Walk a bounded part of
+  // the list while nobody is using the page, then restore its position.
+  async function gatherMail(current, context, mark) {
+    const scroller = listScroller(current);
+    const rows = new Map();
+    const add = () => {
+      const visible = collect(current);
+      let added = false;
+      for (const [id, { item }] of visible) {
+        added ||= !rows.has(id);
+        rows.set(id, item);
+      }
+      rememberOffsets(scroller, visible);
+      return added;
+    };
+    add();
+    let position = 0;
+    while (rows.size < mailLimit && session() === current && !document.hasFocus()) {
+      const next = scrollList(scroller, position + Math.max(100, scroller.clientHeight * 0.75));
+      if (next <= position) break;
+      position = next;
+      if (!await waitFor(add, 800)) break;
+    }
+    if (session() !== current) return;
+    if (scroller.isConnected && !document.hasFocus() && (document.hidden || scroller.scrollTop === position)) scrollList(scroller, 0);
+    await waitFor(() => mailMark(context, collect(current)) === mark, 800);
+    gathered = { context, mark, rows, at: performance.now() };
+  }
+
+  function scheduleGather(current, context, mark, rows, manual) {
+    const scroller = listScroller(current);
+    if (current.fixture || gathering || busy && !manual || gathered?.mark === mark || !rows.size || !scroller || scroller.scrollTop > 2 ||
+        document.hasFocus() || !document.hidden && !manual || gathered && performance.now() - gathered.at < 3000) return;
+    gathering = gatherMail(current, context, mark).catch(() => {}).finally(() => {
+      gathering = null;
+      if (session() === current) publish();
+    });
+  }
+
   function recordOpenTeamsTime(current, rows) {
     const { spec } = current;
     const panel = unique(document, spec.livePanel);
-    const control = panel && unique(panel, 'button[data-tid="sendMessageCommands-send"][data-track-thread-id]');
+    const control = panel && unique(panel, threadSend);
     const ref = control?.getAttribute("data-track-thread-id");
     const id = makeId("teams", ref);
     const row = rows.get(id);
@@ -347,20 +432,45 @@
     const previousLatest = outlookFrontiers.get(context);
     const latest = previousLatest && previousLatest > firstDate ? previousLatest : firstDate;
     outlookFrontiers.set(context, latest);
-    return { viewport, context, latest, seenIds: new Set(rows.keys()) };
+    return { viewport, context, latest, first: dated[0].id, seenIds: new Set(rows.keys()) };
   }
 
-  function publish(force = false, reset = false, manual = false) {
+  function onVisibilityChange() {
+    if (document.hidden && session()?.name === "outlook") publish(true);
+  }
+
+  function publish(force = false, reset = false, manual = false, alignInbox = true) {
     const current = session();
     if (!current) return;
     const signedOut = Boolean(document.querySelector('form[action*="login.microsoftonline.com"],input[name="loginfmt"],input[autocomplete="current-password"]'));
     if (!signedOut && (searchInProgress || blockedBySearch(current))) return;
+    if (gathering && !signedOut) return;
+    // An offscreen virtual inbox can stay anchored to an old message indefinitely.
+    // Return to the head only while idle and hidden. Let Outlook render the new
+    // rows before establishing a baseline, so old mail does not trigger alerts.
+    if (alignInbox && !signedOut && current.name === "outlook" && document.hidden && !document.hasFocus() &&
+        (!busy || manual) && outlookContext(current).kind === "inbox") {
+      const scroller = listScroller(current);
+      if (scroller?.scrollTop > 2) {
+        const first = collect(current).keys().next().value;
+        if (scrollList(scroller, 0) <= 2) {
+          gathering = waitFor(() => {
+            const head = collect(current).keys().next().value;
+            return head && head !== first;
+          }, 800).finally(() => { gathering = null; });
+          // A virtual list may restore its previous offset again. Bound recovery
+          // to one attempt per update rather than blocking the next command.
+          return gathering.then(() => session() === current && publish(true, reset, manual, false));
+        }
+      }
+    }
     const rows = signedOut ? new Map() : collect(current);
     const list = listFor(current);
     const ready = Boolean(list && !list.closest(current.spec.panel) && !list.closest(current.spec.livePanel));
     const teams = current.name === "teams";
-    if (teams && ready && !signedOut) rememberOffsets(list, rows);
+    if (teams && ready && !signedOut) rememberOffsets(chatScroller(list), rows);
     const signal = ready && !signedOut ? teams ? {
+      times: new Map([...rows.values()].map(({ item }) => [item.id, item.timestamp])),
       viewport: list,
       context: "teams:chats",
       open: recordOpenTeamsTime(current, rows),
@@ -369,8 +479,17 @@
     } : outlookActivity(current, list, rows) : null;
     const context = teams ? "teams:chats" : signal?.context ?? outlookContext(current).context;
     const continuous = !reset && signal && activity?.context === context && activity.signal?.viewport === signal.viewport;
+    const mark = !teams && ready && !signedOut ? mailMark(context, rows) : null;
     const prior = continuous ? activity.signal : null;
+    const newest = prior?.times ? Math.max(0, ...prior.times.values()) : 0;
     const items = [...rows.values()].slice(0, snapshotLimit).map(({ item }) => {
+      // The list itself already shows the author, the text and the time.
+      if (teams && item.eventKey?.startsWith("at:")) {
+        if (newest && item.timestamp > (prior.times.get(item.id) || newest)) freshChats.set(item.id, item.timestamp);
+        if (freshChats.get(item.id) !== item.timestamp || Date.now() - item.timestamp > 120000) freshChats.delete(item.id);
+        else if (prior && item.metadata.readState === "unread" && !item.metadata.muted) item.arrival = true;
+        return item;
+      }
       const saved = teamsHistoryTimes.get(item.id);
       const known = saved && (!item.preview || item.preview === saved.listPreview) ? saved : null;
       if (!item.timestamp && known?.timestamp && known.eventKey === item.eventKey) {
@@ -397,10 +516,24 @@
       const priorRevision = prior?.revisions?.get(item.id);
       if (revision?.latest && priorRevision?.latest && priorRevision.timestamp &&
           revision.latest !== priorRevision.latest && revision.timestamp > priorRevision.timestamp) item.arrival = true;
-      if (!teams && prior && !prior.seenIds.has(item.id) && item.metadata.readState === "unread" &&
-          item.metadata.civilTime > prior.latest) item.arrival = true;
+      if (!teams && prior && item.metadata.readState === "unread") {
+        // Outlook groups replies under an existing conversation id. For equal
+        // minute stamps require a new row above the still visible former head.
+        const sameMinute = item.metadata.civilTime === prior.latest && signal.first === item.id &&
+          !prior.seenIds.has(item.id) && signal.seenIds.has(prior.first);
+        if (item.metadata.civilTime > prior.latest || sameMinute) item.arrival = true;
+      }
       return item;
     });
+    let covered;
+    if (mark && gathered?.context === context) {
+      for (const [id, item] of gathered.rows) if (!rows.has(id) && items.length < snapshotLimit) items.push(item);
+      // Newest first and without gaps: a message missing from this span left the folder.
+      const times = items.map(item => item.metadata.civilTime);
+      if (signal && gathered.mark === mark && times.length && times.every((time, index) => time && (!index || times[index - 1] >= time))) {
+        covered = times.at(-1);
+      }
+    }
     const mode = reset || activity?.context !== context ? "baseline" : continuous ? "monitor" : "backfill";
     const snapshot = {
       type: "snapshot",
@@ -413,7 +546,9 @@
         teamsSearchEntry() && teamsChatView(current) : searchControls(current)),
       items: signedOut ? [] : items
     };
+    if (covered) snapshot.covered = covered;
     activity = ready && !signedOut ? { context, signal } : null;
+    if (mark) scheduleGather(current, context, mark, rows, manual);
     const encoded = JSON.stringify(snapshot);
     if (force || encoded !== previous) {
       previous = encoded;
@@ -434,16 +569,20 @@
       active = { ...page, spec: definition[name], binding };
     }
     if (!observer) {
+      document.addEventListener("visibilitychange", onVisibilityChange);
       observer = new MutationObserver(records => {
         if (records.some(record => record.target.id === "mailListFilterMenu" &&
             ["aria-expanded", "aria-label", "title", "data-value"].includes(record.attributeName))) {
           activity = undefined;
         }
         // Continuous DOM churn (presence, clocks, typing) must not starve snapshots.
-        timer ??= setTimeout(() => {
+        if (timer) return;
+        const pending = timer = nap(100);
+        void pending.then(() => {
+          if (timer !== pending) return;
           timer = undefined;
           publish();
-        }, 220);
+        });
       });
       observer.observe(document.documentElement, {
         subtree: true, childList: true, attributes: true, characterData: true,
@@ -453,14 +592,23 @@
           "aria-expanded", "data-value"]
       });
     }
+    if (!release && navigator.locks) {
+      // The browser does not freeze a background page that holds a lock.
+      const held = new Promise(resolve => { release = resolve; });
+      navigator.locks.request("central-reader", { mode: "shared" }, () => held).catch(() => {});
+    }
     publish(true, reset);
   }
 
   function stop() {
     active = null;
+    release?.();
+    release = undefined;
+    gathered = null;
+    freshChats.clear();
     observer?.disconnect();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     observer = undefined;
-    clearTimeout(timer);
     timer = undefined;
     previous = undefined;
     activity = undefined;
@@ -478,7 +626,7 @@
     const route = readSourceRef(current.name, location.href, location.href, fixtureAllowed);
     if (explicit === false || (explicit && explicit !== target.ref) || (route && route !== target.ref)) return null;
     if (livePanel && current.name === "teams") {
-      const buttons = matches(panel, 'button[data-tid="sendMessageCommands-send"][data-track-thread-id]');
+      const buttons = matches(panel, threadSend);
       if (buttons.length) {
         const confirmed = row || (reading && (explicit === target.ref || route === target.ref));
         return confirmed && buttons.length === 1 && buttons[0].getAttribute("data-track-thread-id") === target.ref ? panel : null;
@@ -500,12 +648,33 @@
     return selected && heading && heading === row.item.title ? panel : null;
   }
 
+  // The browser slows chained timers of a hidden page down to one per minute.
+  // The extension's worker keeps the pace, and the page timer is the fallback.
+  function nap(ms) {
+    return new Promise(resolve => {
+      const fallback = setTimeout(resolve, ms);
+      if (document.hidden) {
+        api.runtime.sendMessage({ central: "nap" }).then(kept => {
+          if (kept === true) {
+            clearTimeout(fallback);
+            resolve();
+          }
+        }).catch(() => {});
+      }
+    });
+  }
+
+  // A page hidden for long can hold its next view until it is shown once.
+  function unshown(message) {
+    return Object.assign(new Error(message), { asleep: document.hidden });
+  }
+
   async function waitFor(check, ms) {
     const end = performance.now() + ms;
     while (performance.now() < end && session()) {
       const value = check();
       if (value) return value;
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await nap(100);
     }
     return null;
   }
@@ -745,7 +914,7 @@
     if (!listFor(current) || matches(document, `${teamsSearchHeader},${teamsSearchContent}`).length) return null;
     const chat = unique(document, `${teamsChatButton}[aria-pressed="true"]`);
     const panel = unique(document, current.spec.livePanel) ?? unique(document, current.spec.panel);
-    const control = panel && unique(panel, 'button[data-tid="sendMessageCommands-send"][data-track-thread-id]');
+    const control = panel && unique(panel, threadSend);
     const ref = control?.getAttribute("data-track-thread-id") ?? panel?.getAttribute("data-conversation-id");
     const thread = makeId("teams", ref);
     if (!chat && !thread) return null;
@@ -888,7 +1057,7 @@
     const existing = panelFor(current, target, getRow(), reading);
     if (existing) return existing;
     // Teams may briefly unmount its list while rendering a new snapshot.
-    const row = reading ? await waitFor(getRow, 1500) : getRow();
+    const row = reading || current.name === "outlook" ? await waitFor(getRow, 1500) : getRow();
     if (!row) throw new Error("O item não está disponível na lista atual.");
     const anchor = row.element.matches("a[href]") ? row.element :
       [...row.element.querySelectorAll("a[href]")].find(link => hrefRef(link, current) === target.ref);
@@ -906,8 +1075,8 @@
       if (!panel || !reading) return panel;
       // Teams can switch the thread ID before replacing the previous messages.
       return matches(panel, current.spec.message).some(node => previous.has(messageId(node))) ? null : panel;
-    }, reading ? 5000 : 3000);
-    if (!opened) throw new Error("A aba não confirmou o item selecionado.");
+    }, (reading || current.name === "outlook") && !document.hidden ? 5000 : 3000);
+    if (!opened) throw unshown("A aba não confirmou o item selecionado.");
     return opened;
   }
 
@@ -941,6 +1110,15 @@
         '[data-tid*="image-attachment" i],[data-tid="image-renderer"],[data-tid="chat-image"]');
       if (!sent && (hasLink || img.closest('a[href],[role="link"]'))) return false;
       return !(img.complete && img.naturalWidth && Math.max(img.naturalWidth, img.naturalHeight) <= 24);
+    }).slice(0, 4);
+  }
+
+  // Pictures sent inside the email. Artwork loaded from other sites counts only
+  // when the email has no text, and then it can appear without its pixels.
+  function mailImages(node, empty) {
+    return [...node.querySelectorAll("img")].filter(img => {
+      if (img.complete && Math.max(img.naturalWidth, img.naturalHeight) <= 48) return false;
+      return empty || /^(?:blob|data):/.test(img.src) || img.src.startsWith(`${location.origin}/`);
     }).slice(0, 4);
   }
 
@@ -1025,20 +1203,27 @@
   async function history(current, command, target) {
     // Periodic checks must never open another conversation or move a user's reading position.
     if (command.probe !== undefined) return readHistory(current, command, target);
-    if (current.name !== "teams" || document.hasFocus() || !chatOffsets.has(command.id) ||
+    if (document.hasFocus() || !chatOffsets.has(command.id) ||
         blockedBySearch(current) || collect(current).has(command.id) || panelFor(current, target, null, true)) {
       return readHistory(current, command, target);
     }
-    const scroller = chatScroller(listFor(current));
+    const scroller = listScroller(current);
     if (!scroller) return readHistory(current, command, target);
     const original = scroller.scrollTop;
-    scroller.scrollTop = chatOffsets.get(command.id);
-    const applied = scroller.scrollTop;
+    const known = chatOffsets.get(command.id);
+    const step = scroller.clientHeight * 0.75;
+    let applied = scrollList(scroller, known);
     try {
+      // New arrivals push the row away from the remembered position.
+      for (const top of [known + step, known - step]) {
+        if (await waitFor(() => collect(current).has(command.id), 500)) break;
+        if (document.hasFocus()) break;
+        applied = scrollList(scroller, top);
+      }
       return await readHistory(current, command, target);
     } finally {
       if (session() === current && !document.hasFocus() && scroller.isConnected && scroller.scrollTop === applied) {
-        scroller.scrollTop = original;
+        scrollList(scroller, original);
       }
     }
   }
@@ -1055,16 +1240,22 @@
     const ensurePanel = () => currentPanel() === panel;
     if (current.name === "outlook") {
       if (command.before) return { messages: [], before: null };
-      const mailBody = unique(panel, spec.mailBody);
-      const value = body(content(mailBody));
-      if (!value || !ensurePanel()) throw new Error("O Outlook ainda não apresentou o corpo do e-mail.");
-      return {
-        messages: [{
-          id: command.id, author: text(content(panel.querySelector(spec.author)), 160),
-          text: value, timestamp: readTime(panel), own: false
-        }],
-        before: null
+      const shown = await waitFor(() => {
+        const node = ensurePanel() && unique(panel, spec.mailBody);
+        const value = body(content(node));
+        const images = node ? mailImages(node, !value) : [];
+        return value || images.length ? { value, images } : null;
+      }, 5000);
+      if (!shown || !ensurePanel()) throw unshown("O Outlook ainda não apresentou o corpo do e-mail.");
+      const { value, images } = shown;
+      if (images.length) await waitFor(() => !ensurePanel() || images.every(img => img.complete), 1500);
+      if (!ensurePanel()) throw new Error("O e-mail mudou durante a leitura.");
+      const message = {
+        id: command.id, author: text(content(panel.querySelector(spec.author)), 160),
+        text: value, timestamp: readTime(panel), own: false
       };
+      if (images.length) Object.assign(message, { inlineOnly: true, images: images.map(img => encodePhoto(img, 60000)) });
+      return { messages: [message], before: null };
     }
     const media = new Map();
     let settled = true;
@@ -1102,7 +1293,7 @@
       return loaded.length ? loaded : null;
     }, 4000);
     if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-    if (!messages) throw new Error("O Teams ainda não apresentou mensagens identificáveis.");
+    if (!messages) throw unshown("O Teams ainda não apresentou mensagens identificáveis.");
     const resultPage = (rows, before = null, hasEarlier = true, limit = 25) => {
       const result = page(rows, before, hasEarlier, limit);
       let remaining = 240000;
@@ -1235,6 +1426,7 @@
     }
     busy = true;
     try {
+      await gathering;
       if (command.action === "refresh") {
         const confirmed = await publish(true, true, true);
         return confirmed ? { ok: true } : { ok: false, error: "A aba não apresentou uma lista disponível." };
@@ -1248,7 +1440,7 @@
     } catch (failure) {
       return command.action === "reply" ?
         { ok: true, result: { state: "failed", error: failure.message } } :
-        { ok: false, error: failure.message };
+        { ok: false, error: failure.message, ...(failure.asleep && { asleep: true }) };
     } finally {
       busy = false;
     }
@@ -1258,7 +1450,7 @@
     if (!message || sender.id !== api.runtime.id) return false;
     // Accept legacy envelopes until the worker restarts. New envelopes bypass
     // the previous generation's listener, even if the page still contains it.
-    const action = message.central?.replace(/^v[23]:/, "");
+    const action = message.central?.replace(/^v[234]:/, "");
     if (action === "start") {
       start(message.name, message.binding, message.reset);
       reply({ ok: true, binding: active?.binding });
@@ -1273,7 +1465,7 @@
   }
   api.runtime.onMessage.addListener(listener);
   globalThis.CentralContentLoaded = {
-    revision: 3,
+    revision: 6,
     dispose() {
       stop();
       api.runtime.onMessage.removeListener(listener);

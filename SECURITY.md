@@ -8,7 +8,7 @@ Informe a versão afetada, o componente, o impacto e uma forma de reproduzir com
 
 ## Como os dados circulam
 
-- A extensão usa as abas explicitamente vinculadas nos domínios do Teams e do Outlook. A sessão da Microsoft permanece no navegador. A Central não coleta senhas da Microsoft ou cookies de sessão e não usa Microsoft Graph. O app e a extensão funcionam sem coleta de telemetria.
+- A extensão usa as abas do Teams e do Outlook nos sites que você permitiu ao vincular. A permissão continua valendo após reiniciar o navegador e após fechar e reabrir a aba. Para encerrar a leitura, use **Pausar extensão** ou retire a permissão do site no navegador. A sessão da Microsoft permanece no navegador. A Central não coleta senhas da Microsoft ou cookies de sessão e não usa Microsoft Graph. O app e a extensão funcionam sem coleta de telemetria.
 - A extensão se comunica com a ponte via Native Messaging. No Linux, a comunicação local usa um socket Unix restrito ao usuário. No Windows, usa loopback autenticado pelo perfil. A API escuta em HTTP no loopback por padrão e exige TLS para escutar fora dele. No modo Tailscale, o Serve recebe o HTTPS na rede privada e encaminha para o serviço local.
 - A ponte mantém identificadores, títulos, prévias, metadados e avisos em SQLite no diretório de estado do usuário. Itens expiram 24 horas após a última observação e avisos expiram 24 horas após a criação. As impressões de revisões usadas para deduplicação podem durar até 30 dias. O diretório tem acesso restrito ao usuário. O SQLite utilizado pela ponte grava os dados sem uma camada própria de criptografia.
 - O corpo e o histórico são consultados sob demanda. O texto de resposta passa pela ponte durante o envio. A ponte guarda o identificador, o estado e uma impressão da tentativa para reconhecer repetições. Trocar o vínculo de uma origem invalida os itens e avisos do vínculo anterior.
@@ -28,7 +28,7 @@ Informe a versão afetada, o componente, o impacto e uma forma de reproduzir com
 
 A ponte guarda hashes do token do aparelho e do código de pareamento. O código expira em dez minutos, é consumido no primeiro pareamento e é invalidado depois de oito tentativas erradas. Um novo código substitui o anterior. Mantenha o convite e o QR em canal privado.
 
-Em caso de perda do aparelho, execute o comando no mesmo perfil de usuário e diretório de estado usados pela ponte. Ele revoga todos os aparelhos pareados. Gere um convite novo para os que devem voltar a acessar.
+Em caso de perda do aparelho, execute o comando no mesmo perfil de usuário e diretório de estado usados pela ponte. Ele revoga todos os aparelhos pareados e invalida convites pendentes na mesma transação. Gere um convite novo para os que devem voltar a acessar.
 
 ```sh
 python3 -m bridge revoke-all

@@ -56,7 +56,7 @@ async function status() {
   select.disabled = !currentPage;
   select.hidden = toggle.hidden = false;
   select.textContent = currentPage ? words.use.replace("$1", currentPage.name === "teams" ? "Teams" : "Outlook") : words.open;
-  toggle.disabled = !Object.keys(state.sources).length;
+  toggle.disabled = false;
   toggle.textContent = enabled ? words.pause : words.resume;
 }
 

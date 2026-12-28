@@ -15,7 +15,7 @@ from pathlib import Path
 from .browser import BrowserRouter
 from .http_api import ApiServer
 from .paths import FIREFOX_ADDON_ID, HOST_NAME, check_state_directory, state_path
-from .state import State
+from .state import State, revoke_all
 from .tailscale_setup import add_commands
 
 BROWSERS = {
@@ -161,6 +161,8 @@ def install_host(args):
 
         register_manifest(args.browser, target)
     print(target)
+    if args.serve:
+        serve(args)
 
 
 def revoke(args):
@@ -169,7 +171,7 @@ def revoke(args):
         print("Nenhum pareamento encontrado.")
         return
     with sqlite3.connect(path) as db:
-        count = db.execute("DELETE FROM devices").rowcount
+        count = revoke_all(db)
     print(f"Pareamentos revogados: {count}")
 
 
@@ -188,8 +190,10 @@ def main():
     install.add_argument("--browser", choices=BROWSERS, required=True)
     install.add_argument("--extension-id")
     install.add_argument("--manifest-dir", type=Path)
-    install.set_defaults(action=install_host)
-    remove = commands.add_parser("revoke-all", help="Revoga todos os aparelhos emparelhados")
+    install.add_argument("--serve", action="store_true", help="Inicia a ponte local após o registro")
+    install.add_argument("--port", default=8787, type=int, help="Porta local para --serve")
+    install.set_defaults(action=install_host, state_dir=state_path(), bind="127.0.0.1", cert=None, key=None, pair=False)
+    remove = commands.add_parser("revoke-all", help="Revoga aparelhos e convites pendentes")
     remove.add_argument("--state-dir", type=Path, default=state_path())
     remove.set_defaults(action=revoke)
     add_commands(commands)

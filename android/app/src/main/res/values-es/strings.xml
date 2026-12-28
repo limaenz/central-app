@@ -55,6 +55,7 @@
     <string name="image_fit">Ajustar a pantalla</string>
     <string name="chat_image">Vista previa de imagen</string>
     <string name="chat_image_missing">Imagen · Vista previa no disponible</string>
+    <string name="mail_picture_only">Este correo es una imagen alojada en otro sitio. Ábrelo en el ordenador para verla.</string>
     <string name="chat_updating">Actualizando mensajes…</string>
     <string name="chat_storage_failed">No se pudo guardar el chat sin conexión.</string>
     <string name="chat_preview">Vista previa de la bandeja</string>

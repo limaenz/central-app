@@ -42,10 +42,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -105,8 +108,21 @@ class MainActivity : ComponentActivity() {
                                 val ime = WindowInsets.ime
                                 val typing by remember { derivedStateOf { ime.getBottom(density) > 0 } }
                                 val showWork = work && detail == null && !state.editingPairing && AppService.Code !in state.hiddenServices
-                                val tabs = WorkTab.entries.filter { it != WorkTab.Code || AppService.Code !in state.hiddenServices }
-                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                val tabs = remember(state.hiddenServices) {
+                                    WorkTab.entries.filter { it != WorkTab.Code || AppService.Code !in state.hiddenServices }
+                                }
+                                // Keep the list and bottom bar at their normal height during navigation.
+                                // The detail occupies a separate layer over both, including on the way back.
+                                val cover = remember { Cover() }
+                                val hidden = detail != null && state.pairing != null && !state.editingPairing
+                                val focus = LocalFocusManager.current
+                                LaunchedEffect(hidden) { if (hidden) focus.clearFocus(force = true) }
+                                // Keep the render node placed. Restoring it on back only changes
+                                // layer visibility, without measuring the entire inbox on that frame.
+                                val underlay = if (hidden) Modifier.clearAndSetSemantics {} else Modifier
+                                Column(Modifier.fillMaxSize().graphicsLayer {
+                                    alpha = if (!hidden || cover.clear) 1f else 0f
+                                }.then(underlay), horizontalAlignment = Alignment.CenterHorizontally) {
                                     val contentWidth = if (showWork) Modifier else Modifier.widthIn(max = 640.dp)
                                     Box(contentWidth.weight(1f).fillMaxWidth()) {
                                         if (showWork) {
@@ -114,34 +130,20 @@ class MainActivity : ComponentActivity() {
                                         } else if (state.pairing == null || state.editingPairing) {
                                             PairScreen(state, central)
                                         } else {
-                                            val focus = LocalFocusManager.current
-                                            // Keep pagination and composed rows across navigation. Skip measuring,
-                                            // placing and exposing the inbox while a detail owns the viewport.
+                                            // The remembered projection must read observable state, not
+                                            // capture the first inbox shown after connecting.
+                                            val latestState = rememberUpdatedState(state)
                                             val inbox by remember {
                                                 derivedStateOf(structuralEqualityPolicy()) {
-                                                    state.copy(detail = null, drafts = emptyMap(), reply = null, sending = false)
+                                                    latestState.value.copy(detail = null, drafts = emptyMap(), reply = null, sending = false)
                                                 }
                                             }
-                                            val hidden = detail != null
-                                            val cover = remember { Cover() }
-                                            LaunchedEffect(hidden) { if (hidden) focus.clearFocus(force = true) }
-                                            Box(Modifier.layout { child, constraints ->
-                                                if (hidden && !cover.clear) layout(0, 0) {}
-                                                else {
-                                                    val page = child.measure(constraints)
-                                                    layout(page.width, page.height) { page.place(0, 0) }
-                                                }
-                                            }) {
-                                                InboxScreen(inbox, central, requestNotifications, inboxFilters, inboxList,
-                                                    { inboxFilters = it }, hidden) { panel = true }
-                                            }
-                                            if (detail != null) key(detail.item.id, detail.item.binding) {
-                                                CoverPage(cover, central::close) { back -> DetailScreen(state, detail, central, back) }
-                                            }
+                                            InboxScreen(inbox, central, requestNotifications, inboxFilters, inboxList,
+                                                { inboxFilters = it }, rememberUpdatedState(hidden)) { panel = true }
                                         }
                                     }
                                     // A chat uses the whole height, like the Teams reader.
-                                    if (tabs.size > 1 && detail == null && !state.editingPairing && !typing && !(showWork && (creating || workState.open != null))) {
+                                    if (tabs.size > 1 && !state.editingPairing && (hidden || !typing) && !(showWork && (creating || workState.open != null))) {
                                         val selected = if (showWork) WorkTab.Code else WorkTab.Central
                                         Box(Modifier.widthIn(max = 640.dp)) {
                                             Column {
@@ -149,6 +151,16 @@ class MainActivity : ComponentActivity() {
                                                     work = tab == WorkTab.Code
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                if (hidden) key(detail.item.id, detail.item.binding) {
+                                    Box(Modifier.widthIn(max = 640.dp).fillMaxSize()) {
+                                        CoverPage(cover, central::close) { back ->
+                                            // Give the tap its own frame before composing the reader.
+                                            var mounted by remember { mutableStateOf(false) }
+                                            LaunchedEffect(Unit) { withFrameNanos { mounted = true } }
+                                            if (mounted) DetailScreen(state, detail, central, back)
                                         }
                                     }
                                 }

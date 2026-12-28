@@ -147,13 +147,13 @@ internal fun Unfold(visible: Boolean, content: @Composable () -> Unit) = Animate
 
 /** A new filter swaps the whole list. A short fade ties the rows to the tap without delaying them. */
 @Composable
-internal fun Modifier.refreshed(key: Any?): Modifier {
+internal fun Modifier.refreshed(key: Any?, fromAlpha: Float = 0.35f): Modifier {
     val shown = remember { Animatable(1f) }
     var last by remember { mutableStateOf(key) }
     LaunchedEffect(key) {
         if (last == key) return@LaunchedEffect
         last = key
-        shown.snapTo(0.35f)
+        shown.snapTo(fromAlpha)
         shown.animateTo(1f, tween(160, easing = CentralEase))
     }
     return graphicsLayer {

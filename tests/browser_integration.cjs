@@ -165,6 +165,38 @@ async function main() {
     assert.equal(mail.metadata.civilTime, "2026-12-21T10:20");
     assert.equal(mail.timestamp, 0);
 
+    // A change between subscribing and reading must not be lost, even if
+    // only the preview changed and the notification cursor stayed the same.
+    await popup.bringToFront();
+    for (const [source, tab, selector, item] of [
+      ["teams", teams, "[data-tid='chat-list-item-preview']", chat],
+      ["outlook", outlook, "[data-testid='mail-preview']", mail],
+    ]) {
+      const rounds = Number(process.env.CENTRAL_BENCH_ROUNDS || 1);
+      assert(Number.isInteger(rounds) && rounds > 0 && rounds <= 200);
+      const timings = [];
+      for (let round = 0; round < rounds; round++) {
+        const before = (await call("/v1/inbox")).data;
+        const start = performance.now();
+        const preview = "Atualização " + source + " " + round;
+        await tab.locator(selector).first().evaluate((node, value) => { node.textContent = value; }, preview);
+        let revision = before.revision;
+        for (;;) {
+          const wake = await call("/v1/changes?seconds=8&revision=" + revision);
+          assert.equal(wake.data.changed, true);
+          const next = (await call("/v1/inbox?after=" + before.cursor)).data;
+          assert.equal(next.cursor, before.cursor);
+          assert(performance.now() - start < 3000);
+          if (next.items.find(row => row.id === item.id)?.preview === preview) break;
+          revision = next.revision;
+        }
+        timings.push(performance.now() - start);
+      }
+      timings.sort((a, b) => a - b);
+      const percentile = p => Math.round(timings[Math.ceil(rounds * p) - 1]);
+      console.log(source, "DOM → HTTP (ms)", { rounds, p50: percentile(.5), p95: percentile(.95), max: percentile(1) });
+    }
+
     const filtered = await call("/v1/items", {
       source: "outlook", query: "angela ata", readState: "read", hasAttachment: true,
       from: "2026-12-21", to: "2026-12-22", timeZone: "America/Sao_Paulo",

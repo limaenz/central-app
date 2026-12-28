@@ -75,6 +75,18 @@ class ChatHistoryTest {
         assertFalse(paused.copy(loading = true).needsSync(state, page.copy(itemId = item.id)))
     }
 
+    @Test fun openMailFollowsRepliesWithoutReopeningOnReadReceiptsOrOtherBindings() {
+        val mail = item.copy(source = Source.Outlook, id = "outlook:1")
+        val detail = loaded.copy(item = mail)
+        val ready = mapOf(Source.Outlook to "ready")
+        val previous = CentralState(connection = Connection.Connected, sources = ready)
+        val page = InboxPage(1, listOf(mail), 0, 1, ready, itemId = "other", itemBinding = "a")
+        assertFalse(detail.needsSync(previous, page.copy(items = listOf(mail.copy(metadata = ItemMetadata(readState = "read"))))))
+        assertFalse(detail.needsSync(previous, page.copy(items = listOf(mail.copy(binding = "b", preview = "Outra")))))
+        assertTrue(detail.needsSync(previous, page.copy(items = listOf(mail.copy(preview = "Resposta")))))
+        assertTrue(detail.needsSync(previous, page.copy(itemId = mail.id)))
+    }
+
     @Test fun listAheadOfChatForcesRevalidationAndStaleWindowsCannotRollBackHistory() {
         val detail = loaded.copy(item = item.copy(timestamp = 576 * 60000L),
             messages = listOf(message(1), message(2).copy(timestamp = 568 * 60000L)))
