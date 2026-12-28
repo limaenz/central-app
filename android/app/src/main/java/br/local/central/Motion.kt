@@ -148,13 +148,14 @@ internal fun Unfold(visible: Boolean, content: @Composable () -> Unit) = Animate
 /** A new filter swaps the whole list. A short fade ties the rows to the tap without delaying them. */
 @Composable
 internal fun Modifier.refreshed(key: Any?, fromAlpha: Float = 0.35f): Modifier {
-    val shown = remember { Animatable(1f) }
-    var last by remember { mutableStateOf(key) }
+    // Rows introduced by scrolling have nothing to crossfade. Allocate the
+    // layer and animation only for a real change and release them at rest.
+    var settled by remember { mutableStateOf(key) }
+    if (settled == key) return this
+    val shown = remember(key) { Animatable(fromAlpha) }
     LaunchedEffect(key) {
-        if (last == key) return@LaunchedEffect
-        last = key
-        shown.snapTo(fromAlpha)
         shown.animateTo(1f, tween(160, easing = CentralEase))
+        settled = key
     }
     return graphicsLayer {
         alpha = shown.value

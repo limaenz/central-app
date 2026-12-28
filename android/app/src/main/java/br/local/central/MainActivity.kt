@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +65,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private val central: Central get() = (application as CentralApp).central
 
+    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableCentralEdgeToEdge()
@@ -73,7 +76,9 @@ class MainActivity : ComponentActivity() {
             if (current.power == Power.On) last[0] = current
             val state = if (current.power == Power.Off) last[0] else current
             var inboxFilters by remember(state.pairing, state.bindingRevision) { mutableStateOf(InboxFilters()) }
-            val inboxList = rememberLazyListState()
+            // Keep a few rows on both sides ready for a change of direction.
+            val inboxWindow = remember { LazyLayoutCacheWindow(ahead = 180.dp, behind = 240.dp) }
+            val inboxList = rememberLazyListState(cacheWindow = inboxWindow)
             // Someone who only uses T3 Code starts there, not on the computer pairing form.
             var work by rememberSaveable { mutableStateOf(state.pairing == null && central.work.state.value.link != null) }
             var creating by rememberSaveable { mutableStateOf(false) }
@@ -113,7 +118,8 @@ class MainActivity : ComponentActivity() {
                                 }
                                 // Keep the list and bottom bar at their normal height during navigation.
                                 // The detail occupies a separate layer over both, including on the way back.
-                                val cover = remember { Cover() }
+                                val cover = remember { Cover(retained = true) }
+                                val clock = rememberShortClock()
                                 val hidden = detail != null && state.pairing != null && !state.editingPairing
                                 val focus = LocalFocusManager.current
                                 LaunchedEffect(hidden) { if (hidden) focus.clearFocus(force = true) }
@@ -139,7 +145,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                             InboxScreen(inbox, central, requestNotifications, inboxFilters, inboxList,
-                                                { inboxFilters = it }, rememberUpdatedState(hidden)) { panel = true }
+                                                { inboxFilters = it }, rememberUpdatedState(hidden), clock) { panel = true }
                                         }
                                     }
                                     // A chat uses the whole height, like the Teams reader.
@@ -160,7 +166,7 @@ class MainActivity : ComponentActivity() {
                                             // Give the tap its own frame before composing the reader.
                                             var mounted by remember { mutableStateOf(false) }
                                             LaunchedEffect(Unit) { withFrameNanos { mounted = true } }
-                                            if (mounted) DetailScreen(state, detail, central, back)
+                                            if (mounted) DetailScreen(state, detail, central, clock, back)
                                         }
                                     }
                                 }

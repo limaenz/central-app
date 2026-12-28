@@ -85,6 +85,7 @@ internal fun InboxScreen(
     list: LazyListState,
     updateFilters: (InboxFilters) -> Unit,
     hidden: State<Boolean>,
+    clock: ShortClock,
     power: () -> Unit,
 ) = key(state.pairing, state.bindingRevision) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -151,7 +152,6 @@ internal fun InboxScreen(
     }
     BackHandler(searchOpen && !hidden.value, ::closeSearch)
     val colors = MaterialTheme.colorScheme
-    val clock = rememberShortClock()
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.app_name), Modifier.semantics { heading() },
@@ -258,7 +258,7 @@ internal fun InboxScreen(
                     }
                 }
             }
-            itemsIndexed(visible, key = { _, item -> item.id }) { index, item ->
+            itemsIndexed(visible, key = { _, item -> item.id }, contentType = { _, _ -> "inbox" }) { index, item ->
                 InboxRow(item, clock, scoped.source == null, (if (!calm) Modifier else Modifier.animateItem(
                     tween(160, easing = CentralEase), tween(180, easing = CentralEase), tween(100))).padding(horizontal = 12.dp).intro(intro, index)) { central.open(item) }
             }

@@ -1,7 +1,6 @@
 package br.local.central
 
 import android.graphics.BitmapFactory
-import android.text.format.DateFormat
 import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -21,8 +20,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -31,26 +28,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-
-@Composable
-internal fun rememberChatClock(): DateTimeFormatter {
-    val locale = LocalConfiguration.current.locales[0]
-    val use24Hour = DateFormat.is24HourFormat(LocalContext.current)
-    val zone = ZoneId.systemDefault()
-    return remember(locale, use24Hour, zone) {
-        val pattern = DateFormat.getBestDateTimePattern(locale, if (use24Hour) "Hm" else "hm")
-        DateTimeFormatter.ofPattern(pattern, locale).withZone(zone)
-    }
-}
 
 @Composable
 internal fun ChatBubble(
     message: Message, older: Message?, newer: Message?, selected: Boolean,
-    clock: DateTimeFormatter, modifier: Modifier,
+    clock: ShortClock, modifier: Modifier,
     loadImage: suspend (Int, Int) -> String? = { _, _ -> null },
 ) {
     val zone = clock.zone
@@ -61,7 +44,7 @@ internal fun ChatBubble(
     val colors = MaterialTheme.colorScheme
     val alignment = if (mine) Alignment.End else Alignment.Start
     Column(modifier.fillMaxWidth(), horizontalAlignment = alignment) {
-        if (day != null && day != older?.day(zone)) DayBreak(day)
+        if (day != null && day != older?.day(zone)) DayBreak(day, clock)
         Spacer(Modifier.height(if (joinedAbove) 3.dp else 12.dp))
         if (!joinedAbove && !mine && message.author.isNotBlank()) {
             Text(message.author, Modifier.padding(start = 5.dp, bottom = 4.dp),
@@ -76,7 +59,7 @@ internal fun ChatBubble(
             else RoundedCornerShape(top, 20.dp, 20.dp, bottom)
         }
         val stamp = remember(message.timestamp, clock) {
-            if (day == null) null else clock.format(Instant.ofEpochMilli(message.timestamp))
+            if (day == null) null else clock.bubbleTime(message.timestamp)
         }
         val fill = when {
             selected -> colors.surfaceBright
@@ -170,16 +153,12 @@ private fun BubbleTime(stamp: String, modifier: Modifier) {
 }
 
 @Composable
-private fun DayBreak(day: LocalDate) {
-    val today = LocalDate.now()
-    val locale = LocalConfiguration.current.locales[0]
+private fun DayBreak(day: LocalDate, clock: ShortClock) {
+    val today = LocalDate.now(clock.zone)
     val label = when (day) {
         today -> stringResource(R.string.chat_today)
         today.minusDays(1) -> stringResource(R.string.chat_yesterday)
-        else -> remember(day, locale, today.year) {
-            val pattern = DateFormat.getBestDateTimePattern(locale, if (day.year == today.year) "MMMd" else "yMMMd")
-            day.format(DateTimeFormatter.ofPattern(pattern, locale))
-        }
+        else -> remember(day, clock, today.year) { clock.calendarDate(day, today) }
     }
     Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(Modifier.weight(1f))

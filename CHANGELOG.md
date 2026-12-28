@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## [0.6.1](https://github.com/limaenz/central-app/releases/tag/v0.6.1) — 2026-12-28
+
+- O chat do Teams abre a partir da mensagem mais recente. O cabeçalho, o campo de resposta e as primeiras mensagens aparecem em etapas para reduzir o trabalho de cada quadro.
+- Durante a transição, o Android deixa de desenhar a caixa assim que ela fica coberta. O leitor reaproveita os formatos de data e hora da lista.
+- O Outlook evita piscar o indicador de carregamento quando o corpo do e-mail chega rapidamente.
+- A caixa prepara algumas linhas próximas da área visível e anima a prévia apenas quando o conteúdo muda.
+
 ## [0.6.0](https://github.com/limaenz/central-app/releases/tag/v0.6.0) — 2026-12-28
 
 - A ponte tem ZIP próprio para Linux e Windows. O comando `install-host --serve` registra o navegador e inicia a ponte local.

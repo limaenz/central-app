@@ -31,6 +31,18 @@ class InboxRowTest {
     }
 
     @Test
+    fun chatAndInboxShareTheSameZoneAndCalendarPatterns() {
+        val local = ShortClock(Locale.US, "Yesterday", ZoneOffset.ofHours(-3)) {
+            when (it) { "time" -> "HH:mm"; "MMMd" -> "MMM d"; else -> "MMM d, yyyy" }
+        }
+        val instant = at("2026-03-12T01:05")
+        assertEquals("22:05", local.bubbleTime(instant.timestamp))
+        assertEquals(local.text(instant, today), local.bubbleTime(instant.timestamp))
+        assertEquals("Mar 11", local.calendarDate(today, today))
+        assertEquals("Dec 31, 2025", local.calendarDate(LocalDate.of(2025, 12, 31), today))
+    }
+
+    @Test
     fun initialsSkipSymbolsAndUseFirstAndLastWord() {
         assertEquals(listOf("AS", "T", "AC", ""), listOf("Ana Maria Souza", "Team", "ana | (x) costa", "• –").map(::initials))
     }

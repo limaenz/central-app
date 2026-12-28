@@ -33,12 +33,17 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Says when something happened with as few characters as the date allows. */
-internal class ShortClock(private val locale: Locale, private val yesterday: String, private val zone: ZoneId,
+internal class ShortClock(private val locale: Locale, private val yesterday: String, val zone: ZoneId,
     pattern: (String) -> String) {
-    private val hour = DateTimeFormatter.ofPattern(pattern("time"), locale)
+    private val hour = DateTimeFormatter.ofPattern(pattern("time"), locale).withZone(zone)
     private val day = DateTimeFormatter.ofPattern(pattern("MMMd"), locale)
     private val year = DateTimeFormatter.ofPattern(pattern("yMMMd"), locale)
     private val week = DateTimeFormatter.ofPattern("EEE", locale)
+
+    fun bubbleTime(time: Long): String = hour.format(Instant.ofEpochMilli(time))
+
+    fun calendarDate(date: LocalDate, today: LocalDate): String =
+        (if (date.year == today.year) day else year).format(date)
 
     fun snapshot(time: Long): String {
         if (time <= 0) return "—"
@@ -58,8 +63,7 @@ internal class ShortClock(private val locale: Locale, private val yesterday: Str
             date == today -> hour.format(moment)
             date == today.minusDays(1) -> yesterday
             date < today && date > today.minusDays(7) -> week.format(moment)
-            date.year == today.year -> day.format(moment)
-            else -> year.format(moment)
+            else -> calendarDate(date, today)
         }
     }
 }

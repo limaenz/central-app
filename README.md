@@ -4,9 +4,9 @@ Central de Trabalho reúne no Android as conversas e os e-mails que você já ac
 
 [English overview](README.en.md) · [Baixar APK e extensão](https://github.com/limaenz/central-app/releases/latest) · [Instalar e parear](docs/INSTALACAO.md) · [Contribuir](CONTRIBUTING.md)
 
-## [Downloads v0.6.0](https://github.com/limaenz/central-app/releases/tag/v0.6.0)
+## [Downloads v0.6.1](https://github.com/limaenz/central-app/releases/tag/v0.6.1)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-firefox.zip) · [Ponte](https://github.com/limaenz/central-app/releases/download/v0.6.0/central-app-v0.6.0-bridge.zip) · [Código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.0.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.0/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.1/central-app-v0.6.1.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.1/central-app-v0.6.1-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.1/central-app-v0.6.1-firefox.zip) · [Ponte](https://github.com/limaenz/central-app/releases/download/v0.6.1/central-app-v0.6.1-bridge.zip) · [Código-fonte](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.1.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.1/SHA256SUMS)
 
 A lupa do chat pesquisa por autor e texto nas mensagens já carregadas. Use as setas para percorrer os resultados sem perder o contexto. Ao fechar a busca, você volta ao ponto de leitura.
 

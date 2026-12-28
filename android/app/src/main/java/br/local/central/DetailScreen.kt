@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -36,13 +35,20 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun DetailScreen(state: CentralState, detail: Detail, central: Central, back: () -> Unit) {
+internal fun DetailScreen(state: CentralState, detail: Detail, central: Central, clock: ShortClock, back: () -> Unit) {
     val item = detail.item
     val teams = item.source == Source.Teams
     val messages = remember(detail.messages, teams) {
         if (teams) orderedMessages(detail.messages).asReversed() else detail.messages
     }
-    val clock = rememberChatClock()
+    // Stage the header, editor and reverse list separately. Keep the newest row
+    // anchored while older bubbles fill the viewport during the entrance.
+    var editorReady by remember { mutableStateOf(false) }
+    var viewportReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (teams) withFrameNanos { editorReady = true }
+        withFrameNanos { viewportReady = true }
+    }
     // Retain a small strip of adjacent bubbles for short direction changes.
     val history = if (teams) {
         val window = remember { LazyLayoutCacheWindow(ahead = 180.dp, behind = 320.dp) }
@@ -62,7 +68,9 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
 
     // Override key anchoring only if the reader was at the live edge before remeasurement.
     if (teams) DisposableEffect(messages.firstOrNull()?.id) {
-        if (!history.canScrollBackward && !history.isScrollInProgress) history.requestScrollToItem(0)
+        if (history.layoutInfo.totalItemsCount > 0 && !history.canScrollBackward && !history.isScrollInProgress) {
+            history.requestScrollToItem(0)
+        }
         onDispose { }
     }
     // Normalize author names and message bodies off the UI thread, once per history snapshot.
@@ -97,7 +105,7 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
             }
             LaunchedEffect(Unit) { focus.requestFocus() }
         } else {
-            ThreadHeader(item, detail.syncedAt, back) { searching = true }
+            ThreadHeader(item, detail.syncedAt, clock, back) { searching = true }
         }
         val paused = teams && (!connected || state.sources[Source.Teams] != "ready" ||
             detail.error == R.string.chat_sync_paused)
@@ -136,6 +144,12 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (!viewportReady && !searching) return@Box
+            val batch = remember { mutableIntStateOf(if (teams) 2 else Int.MAX_VALUE) }
+            if (teams && messages.isNotEmpty()) LaunchedEffect(Unit) {
+                withFrameNanos { batch.intValue = 5 }
+                withFrameNanos { batch.intValue = Int.MAX_VALUE }
+            }
             LazyColumn(Modifier.fillMaxSize().fadingEdges(list, teams), state = list, reverseLayout = teams,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = if (teams) Arrangement.Bottom else Arrangement.spacedBy(10.dp)) {
@@ -144,7 +158,9 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
                         Text(item.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     }
                 }
-                itemsIndexed(messages, key = { _, message -> "message:${message.id}" }) { i, message ->
+                val count = if (searching) messages.size else minOf(messages.size, batch.intValue)
+                items(count, key = { "message:${messages[it].id}" }, contentType = { "message" }) { i ->
+                    val message = messages[i]
                     if (teams) {
                         val motion = if (searching || i != 0) Modifier else Modifier.animateItem(
                             fadeInSpec = tween(160, easing = CentralEase), placementSpec = null,
@@ -156,7 +172,7 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
                         MailBody(message)
                     }
                 }
-                if (detail.before != null && !paused && !(detail.cached && detail.loading)) item(key = "older") {
+                if (count == messages.size && detail.before != null && !paused && !(detail.cached && detail.loading)) item(key = "older") {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(central::loadOlder, enabled = !detail.loading && connected) {
                             Text(stringResource(if (detail.loading) R.string.thread_loading else R.string.thread_load_older))
@@ -176,8 +192,16 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
                     }
                 } else if (messages.isEmpty() && notice == null) item(key = "empty") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        if (detail.loading) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        else Text(stringResource(R.string.thread_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (detail.loading) {
+                            // The subject is visible immediately. Avoid spinning up an animation
+                            // just to cancel it on the first response during the page transition.
+                            var waiting by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) {
+                                kotlinx.coroutines.delay(200)
+                                waiting = true
+                            }
+                            if (waiting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        } else Text(stringResource(R.string.thread_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -186,14 +210,14 @@ internal fun DetailScreen(state: CentralState, detail: Detail, central: Central,
         if (searching && query.isNotBlank()) {
             if (index == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             else ResultBar(selected, matches.size) { selectedId = messages[matches[it]].id }
-        } else if (teams && !searching) {
+        } else if (teams && !searching && editorReady) {
             ChatComposer(state, item, central)
         }
     }
 }
 
 @Composable
-private fun ThreadHeader(item: InboxItem, syncedAt: Long, back: () -> Unit, search: () -> Unit) {
+private fun ThreadHeader(item: InboxItem, syncedAt: Long, clock: ShortClock, back: () -> Unit, search: () -> Unit) {
     val teams = item.source == Source.Teams
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(end = 6.dp).heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -205,7 +229,7 @@ private fun ThreadHeader(item: InboxItem, syncedAt: Long, back: () -> Unit, sear
         Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
             Text(if (teams) item.title else item.metadata.sender ?: item.source.title, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            val checked = if (syncedAt > 0L) rememberShortClock().snapshot(syncedAt) else null
+            val checked = if (syncedAt > 0L) clock.snapshot(syncedAt) else null
             Text(listOfNotNull(item.source.title, checked, item.metadata.folder ?: item.metadata.section)
                 .filterNot { it == item.title }.distinct().joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)

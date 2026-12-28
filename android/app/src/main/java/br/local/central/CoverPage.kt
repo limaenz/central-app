@@ -30,8 +30,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Tells the list below a page when it can be seen. A covered list is not measured or drawn. */
-internal class Cover {
+/** A retained inbox can be hidden as soon as the backdrop is opaque.
+ * The Code tab removes its home from composition, so wait for its animation to finish. */
+internal class Cover(val retained: Boolean = false) {
     var clear by mutableStateOf(true)
 }
 
@@ -49,7 +50,9 @@ internal fun CoverPage(cover: Cover, close: () -> Unit, content: @Composable (le
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         cover.clear = true
-        enter.animateTo(1f, tween(200, easing = CentralEase))
+        enter.animateTo(1f, tween(200, easing = CentralEase)) {
+            if (cover.retained && value >= 0.5f && !leaving && pull.value == 0f) cover.clear = false
+        }
         if (pull.value == 0f && !leaving) cover.clear = false
     }
     DisposableEffect(Unit) { onDispose { cover.clear = true } }
@@ -79,6 +82,7 @@ internal fun CoverPage(cover: Cover, close: () -> Unit, content: @Composable (le
             throw cancelled
         }
     }
+    fun opacity() = (2f * enter.value - 1f).coerceAtLeast(0f) * (1f - 2f * exit.value).coerceAtLeast(0f)
     val background = MaterialTheme.colorScheme.background
     val edge = MaterialTheme.colorScheme.outlineVariant
     // The list fades out before the page fades in, so their texts never cross. The gesture shows part of it.
@@ -89,7 +93,9 @@ internal fun CoverPage(cover: Cover, close: () -> Unit, content: @Composable (le
         Box(Modifier.fillMaxSize().graphicsLayer {
             val away = (1f - enter.value) + side * exit.value
             translationX = away * size.width * 0.12f + side * pull.value * 20.dp.toPx()
-            alpha = (2f * enter.value - 1f).coerceAtLeast(0f) * (1f - 2f * exit.value).coerceAtLeast(0f)
+            // With a black backdrop the same fade can be drawn above the opaque
+            // reader, avoiding a full-screen offscreen texture on each frame.
+            alpha = if (cover.retained && pull.value == 0f && opacity() > 0f) 1f else opacity()
             scaleX = 1f - 0.08f * pull.value
             scaleY = scaleX
             clip = pull.value > 0f
@@ -100,5 +106,9 @@ internal fun CoverPage(cover: Cover, close: () -> Unit, content: @Composable (le
             if (pull.value > 0f) drawRoundRect(edge, alpha = (pull.value * 4).coerceAtMost(1f),
                 cornerRadius = CornerRadius(56.dp.toPx() * pull.value.coerceAtMost(0.5f)), style = Stroke(2.dp.toPx()))
         }.pointerInput(Unit) { }) { content(leave) }
+        if (cover.retained) Box(Modifier.matchParentSize().drawBehind {
+            val visible = opacity()
+            if (pull.value == 0f && visible > 0f && visible < 1f) drawRect(Color.Black, alpha = 1f - visible)
+        })
     }
 }
