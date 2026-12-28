@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.6.3](https://github.com/limaenz/central-app/releases/tag/v0.6.3) — 2026-12-28
 
 - Use US English throughout the Android app, extension, bridge, and repository documentation.
 
