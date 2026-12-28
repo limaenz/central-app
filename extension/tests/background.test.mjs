@@ -43,7 +43,7 @@ test("a frozen Outlook tab can wake only with ready search proof for its binding
         if (id === outlookTab.id) setTimeout(() => { outlookTab.frozen = false; }, 30);
       },
       sendMessage: async (_, message) => {
-        if (message.central === "v4:start") return { binding: message.binding };
+        if (message.central === "v5:start") return { binding: message.binding };
         assert.equal(outlookTab.active, true);
         assert.equal(outlookTab.frozen, false);
         return { ok: true, result: { items: [], partial: false } };
@@ -121,9 +121,9 @@ test("a lost Teams listener reconnects once on the same tab without activation o
       onRemoved: event(), onUpdated: event(), query: async () => [], get: async () => tab,
       sendMessage: async (id, message) => {
         assert.equal(id, tab.id);
-        if (message.central === "v4:command") attempts++;
+        if (message.central === "v5:command") attempts++;
         if (!attached) throw new Error("Receiving end does not exist");
-        if (message.central === "v4:start") return { binding: binding.id };
+        if (message.central === "v5:start") return { binding: binding.id };
         return { ok: true, result: { messages: [] } };
       }
     }
@@ -176,8 +176,8 @@ test("replaces legacy readers in place and restores only discarded bound tabs", 
       },
       sendMessage: async (_, message) => {
         if (message.central === "stop") actions.push("stop");
-        if (message.central === "v4:start" && currentReader) return { binding: binding.id };
-        if (message.central === "v4:command" && currentReader) return { ok: true };
+        if (message.central === "v5:start" && currentReader) return { binding: binding.id };
+        if (message.central === "v5:command" && currentReader) return { ok: true };
       }
     }
   };
@@ -224,7 +224,7 @@ test("a browser restart links the permitted tabs again without a click", async (
       },
       tabs: {
         onRemoved: event(), onUpdated: event(), query: async () => tabs, get: async id => tabs.find(tab => tab.id === id),
-        sendMessage: async (_, message) => message.central === "v4:start" ? { binding: message.binding } : undefined
+        sendMessage: async (_, message) => message.central === "v5:start" ? { binding: message.binding } : undefined
       }
     };
     const pending = [];
@@ -326,7 +326,7 @@ test("opening an item wakes its page, linked pages stay loaded, and new files on
         tab.active = id === 2;
         if (id === 2) tab.frozen = false;
       },
-      sendMessage: async (_, message) => message.central === "v4:start" ? { binding: message.binding } :
+      sendMessage: async (_, message) => message.central === "v5:start" ? { binding: message.binding } :
         stuck && !tab.active ? { ok: false, error: "A aba não confirmou o item selecionado.", asleep: true } :
         { ok: true, result: { messages: [], before: null } }
     }

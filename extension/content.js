@@ -3,7 +3,7 @@
 
   // A newer worker can replace the reader in place, without navigating Teams.
   const previousReader = globalThis.CentralContentLoaded;
-  if (previousReader?.revision === 6) return;
+  if (previousReader?.revision === 12) return;
   previousReader?.dispose?.();
 
   const api = globalThis.browser ?? globalThis.chrome;
@@ -62,6 +62,7 @@
   let busy = false;
   let activity;
   let searchInProgress = false;
+  let lastTeamsRecovery = -Infinity;
   let searchGuard;
   let release;
   let gathering = null;
@@ -83,9 +84,11 @@
     return active && current?.name === active.name && current.origin === active.origin ? active : null;
   }
 
-  function matches(scope, selector) {
+  function matches(scope, selector, ignoreAriaOutside = null) {
     return [...scope.querySelectorAll(selector)].filter(element => {
-      if (element.closest('[hidden],[aria-hidden="true"]')) return false;
+      if (element.closest("[hidden]")) return false;
+      const hidden = element.closest('[aria-hidden="true"]');
+      if (hidden && (!ignoreAriaOutside || ignoreAriaOutside.contains(hidden))) return false;
       return element.getClientRects().length > 0;
     });
   }
@@ -267,14 +270,14 @@
     return ids.size === 1 ? ids.values().next().value : null;
   }
 
-  function collect(current, resultList = null, onlyId = null) {
+  function collect(current, resultList = null, onlyId = null, coveredRail = false) {
     const { name, spec } = current;
     const uniqueRows = new Map();
     const duplicateIds = new Set();
     const list = resultList ?? listFor(current);
     if (!list || list.closest(spec.panel) || list.closest(spec.livePanel)) return uniqueRows;
     const folder = resultList ? {} : name === "outlook" ? outlookContext(current) : {};
-    const matchingRows = matches(list, spec.rows);
+    const matchingRows = matches(list, spec.rows, coveredRail ? list : null);
     for (const element of matchingRows) {
       if (element.parentElement?.closest(spec.rows)) continue;
       const ref = reference(element, current);
@@ -464,10 +467,27 @@
         }
       }
     }
-    const rows = signedOut ? new Map() : collect(current);
-    const list = listFor(current);
-    const ready = Boolean(list && !list.closest(current.spec.panel) && !list.closest(current.spec.livePanel));
     const teams = current.name === "teams";
+    const visibleList = listFor(current);
+    // Teams can mark the whole app shell aria-hidden while an overlay is open.
+    // Monitor the rendered rail under that shell without giving commands access.
+    const candidates = !signedOut && teams && !visibleList ? [...document.querySelectorAll(current.spec.liveList)] : [];
+    const coveredRail = candidates.length === 1 && candidates[0].parentElement?.closest('[aria-hidden="true"]') &&
+      !candidates[0].closest('[hidden],[aria-hidden="true"][data-tid="simple-collab-dnd-rail"]') &&
+      candidates[0].getClientRects().length > 0 ? candidates[0] : null;
+    const list = visibleList ?? coveredRail;
+    const ready = Boolean(list && !list.closest(current.spec.panel) && !list.closest(current.spec.livePanel));
+    // The Teams shell can stay on another view indefinitely while hidden.
+    // Return only through its verified Chat control, without focusing the tab.
+    if (!ready && teams && !signedOut && !busy && document.hidden && !document.hasFocus() &&
+        performance.now() - lastTeamsRecovery >= 30_000) {
+      const chat = unique(document, `${teamsChatButton}[aria-pressed="false"]:not(:disabled):not([aria-disabled="true"])`);
+      if (chat) {
+        lastTeamsRecovery = performance.now();
+        chat.click();
+      }
+    }
+    const rows = signedOut || !ready ? new Map() : collect(current, coveredRail, null, Boolean(coveredRail));
     if (teams && ready && !signedOut) rememberOffsets(chatScroller(list), rows);
     const signal = ready && !signedOut ? teams ? {
       times: new Map([...rows.values()].map(({ item }) => [item.id, item.timestamp])),
@@ -586,7 +606,7 @@
       });
       observer.observe(document.documentElement, {
         subtree: true, childList: true, attributes: true, characterData: true,
-        attributeFilter: ["aria-label", "aria-hidden", "aria-current", "aria-selected", "data-last-message-id",
+        attributeFilter: ["aria-label", "aria-hidden", "hidden", "aria-pressed", "aria-current", "aria-selected", "data-last-message-id",
           "data-conversation-id", "data-chat-id", "data-message-id", "data-itemid", "data-item-id",
           "data-timestamp", "data-fui-tree-item-value", "data-convid", "data-track-thread-id", "data-last-visible", "data-mid", "aria-describedby", "datetime", "href", "title",
           "aria-expanded", "data-value"]
@@ -1450,7 +1470,7 @@
     if (!message || sender.id !== api.runtime.id) return false;
     // Accept legacy envelopes until the worker restarts. New envelopes bypass
     // the previous generation's listener, even if the page still contains it.
-    const action = message.central?.replace(/^v[234]:/, "");
+    const action = message.central?.replace(/^v[2345]:/, "");
     if (action === "start") {
       start(message.name, message.binding, message.reset);
       reply({ ok: true, binding: active?.binding });
@@ -1465,7 +1485,7 @@
   }
   api.runtime.onMessage.addListener(listener);
   globalThis.CentralContentLoaded = {
-    revision: 6,
+    revision: 12,
     dispose() {
       stop();
       api.runtime.onMessage.removeListener(listener);

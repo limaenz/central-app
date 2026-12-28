@@ -1034,3 +1034,53 @@ test("both hidden readers deliver a burst without waiting for a throttled page t
     }
   });
 });
+
+test("a linked Teams reader returns to Chat only when the page is hidden and idle", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams");
+    await tab.evaluate(async () => {
+      await extensionMessage({ central: "stop" });
+      const list = document.querySelector('[data-tid="chat-list"]');
+      list.hidden = true;
+      document.body.insertAdjacentHTML("beforeend", `
+        <div role="navigation"><button role="button" aria-label="Chat" aria-pressed="false"
+          data-tid="3b64df9d-7e97-4d9c-ac5c-2e0a5d8e6f40">Chat</button></div>`);
+      const chat = document.querySelector('button[aria-label="Chat"]');
+      chat.addEventListener("click", () => {
+        chat.setAttribute("aria-pressed", "true");
+        list.hidden = false;
+      });
+      Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+      Object.defineProperty(document, "hidden", { configurable: true, value: false });
+      await extensionMessage({ central: "v5:start", name: "teams", binding: "test" });
+    });
+    assert.equal(await tab.locator('button[aria-label="Chat"]').getAttribute("aria-pressed"), "false");
+    await tab.evaluate(async () => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      await extensionMessage({ central: "v5:start", name: "teams", binding: "test" });
+    });
+    await tab.waitForFunction(() => globalThis.snapshots.at(-1)?.state === "ready");
+    assert.equal(await tab.locator('button[aria-label="Chat"]').getAttribute("aria-pressed"), "true");
+  });
+});
+
+test("Teams keeps monitoring a rendered rail behind an accessibility overlay", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams", "https://teams.cloud.microsoft");
+    const snapshot = await tab.evaluate(async () => {
+      const list = document.querySelector('[data-tid="chat-list"]');
+      list.setAttribute("data-tid", "simple-collab-dnd-rail");
+      list.setAttribute("role", "tree");
+      const wrapper = document.createElement("section");
+      wrapper.setAttribute("aria-hidden", "true");
+      list.replaceWith(wrapper);
+      wrapper.append(list);
+      list.lastElementChild.setAttribute("aria-hidden", "true");
+      await extensionMessage({ central: "v5:start", name: "teams", binding: "test" });
+      return snapshots.at(-1);
+    });
+    assert.equal(snapshot.state, "ready");
+    assert.equal(snapshot.search, false);
+    assert.deepEqual(snapshot.items.map(item => item.id), [teamId]);
+  });
+});

@@ -74,7 +74,7 @@ function stoppedError() {
 }
 
 async function attach(binding, reset) {
-  const message = { central: "v4:start", name: binding.name, binding: binding.id, reset };
+  const message = { central: "v5:start", name: binding.name, binding: binding.id, reset };
   const existing = await api.tabs.sendMessage(binding.tabId, message, { frameId: 0 }).catch(() => null);
   if (existing?.binding === binding.id) return;
   // Older readers ignore the versioned handshake. Retire their observer
@@ -208,7 +208,7 @@ async function ensureConnected(selection) {
 }
 
 async function dispatch(tabId, message) {
-  const result = await api.tabs.sendMessage(tabId, { central: "v4:command", command: message }, { frameId: 0 });
+  const result = await api.tabs.sendMessage(tabId, { central: "v5:command", command: message }, { frameId: 0 });
   if (typeof result?.ok !== "boolean") throw stoppedError();
   return result;
 }

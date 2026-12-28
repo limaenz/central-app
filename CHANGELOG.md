@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## [0.6.2](https://github.com/limaenz/central-app/releases/tag/v0.6.2) — 2026-12-28
+
+- A extensão continua sincronizando as prévias do Teams quando uma sobreposição oculta a lista para a acessibilidade e as conversas continuam renderizadas.
+- A extensão pode retornar à área Chat quando a aba vinculada está em segundo plano e o controle de navegação está disponível. A leitura da lista por trás da sobreposição não habilita comandos de interação nela.
+
 ## [0.6.1](https://github.com/limaenz/central-app/releases/tag/v0.6.1) — 2026-12-28
 
 - O chat do Teams abre a partir da mensagem mais recente. O cabeçalho, o campo de resposta e as primeiras mensagens aparecem em etapas para reduzir o trabalho de cada quadro.
