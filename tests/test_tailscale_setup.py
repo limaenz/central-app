@@ -44,7 +44,7 @@ class ServeSetupTest(unittest.TestCase):
             run.assert_called_once_with(["tailscale", "serve", "--bg", "--https=8443", TARGET], check=True)
 
     def test_refuses_to_reuse_other_service_or_funnel(self):
-        with self.assertRaisesRegex(ValueError, "já está configurada"):
+        with self.assertRaisesRegex(ValueError, "already configured"):
             serve_matches(serve_config(443, "http://127.0.0.1:3000"), HOST, 443, TARGET)
         config = serve_config(443, TARGET)
         config["AllowFunnel"] = {f"{HOST}:443": True}

@@ -22,7 +22,7 @@ def proof(key, role, client, server):
 def expect(stream, size):
     value = read_exact(stream, size)
     if value is None:
-        raise OSError("A ponte encerrou a autenticação local.")
+        raise OSError("The bridge closed local authentication.")
     return value
 
 
@@ -34,7 +34,7 @@ def connect(directory):
         if type(port) is not int or not 1 <= port <= 65535 or len(key) != 32:
             raise ValueError("Invalid IPC endpoint")
     except (KeyError, TypeError, ValueError) as exc:
-        raise OSError("Cadastro local da ponte inválido.") from exc
+        raise OSError("Invalid local bridge registration.") from exc
 
     connection = socket.create_connection(("127.0.0.1", port), timeout=AUTH_TIMEOUT)
     try:
@@ -44,13 +44,13 @@ def connect(directory):
             server = expect(stream, NONCE_SIZE)
             server_proof = expect(stream, 32)
         if not hmac.compare_digest(server_proof, proof(key, b"server", client, server)):
-            raise OSError("A ponte local não pôde ser autenticada.")
+            raise OSError("Could not authenticate the local bridge.")
         connection.sendall(proof(key, b"client", client, server))
         connection.settimeout(None)
         return connection
     except InvalidMessage as exc:
         connection.close()
-        raise OSError("Resposta inválida da ponte local.") from exc
+        raise OSError("Invalid response from the local bridge.") from exc
     except OSError:
         connection.close()
         raise

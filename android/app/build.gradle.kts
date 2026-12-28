@@ -46,8 +46,8 @@ android {
 
     sourceSets.getByName("main").assets.srcDir(licensedAssets)
 
-    // Libraries bring dozens of languages. The app speaks three.
-    androidResources { localeFilters += listOf("en", "pt", "es") }
+    // Limit packaged resources to English.
+    androidResources { localeFilters += listOf("en") }
     packaging.resources.excludes += listOf("META-INF/androidx/**", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
 
     buildFeatures { compose = true }

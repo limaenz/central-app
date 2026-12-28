@@ -343,7 +343,7 @@ class Central(private val app: Application) {
                 delay(1_000L)
             }
         }
-        error("Pareamento indisponível")
+        error("Pairing is unavailable")
     }
 
     /** The one button. It opens every connection, and the app appears when they are ready. */

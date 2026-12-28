@@ -1,42 +1,42 @@
-name: Relatar um bug
-description: Descreva um problema reproduzível com dados fictícios ou anonimizados
+name: Report a bug
+description: Describe a reproducible problem using synthetic or anonymized data
 body:
   - type: markdown
     attributes:
       value: |
-        Use exemplos fictícios. Remova nomes, mensagens, endereços privados, códigos e tokens.
-        Para vulnerabilidades ou exposição de dados, consulte a [política de segurança](https://github.com/limaenz/central-app/security/policy).
+        Remove real names, messages, private addresses, codes, and tokens.
+        Use the [security policy](https://github.com/limaenz/central-app/security/policy) for vulnerabilities or data exposure.
   - type: input
     id: environment
     attributes:
-      label: Versão e ambiente
-      description: Informe a versão da Central e, conforme o caso, o Android, o sistema do computador, o navegador e o tipo de conexão.
+      label: Version and environment
+      description: Include the app version, Android version, desktop OS, browser, and connection type where applicable.
     validations:
       required: true
   - type: dropdown
     id: component
     attributes:
-      label: Parte afetada
+      label: Component
       options:
         - Android
-        - Ponte e pareamento
-        - Extensão do Teams
-        - Extensão do Outlook
-        - Instalação ou documentação
-        - Ainda não identifiquei
+        - Bridge and pairing
+        - Teams extension
+        - Outlook extension
+        - Installation or documentation
+        - Unknown
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Passos para reproduzir
-      description: Inclua uma sequência curta. Se possível, reproduza com uma página fictícia.
+      label: Steps to reproduce
+      description: List the steps. Use a fictional page if possible.
     validations:
       required: true
   - type: textarea
     id: result
     attributes:
-      label: Resultado observado e esperado
-      description: Inclua mensagens de erro sanitizadas, se ajudarem a explicar a falha.
+      label: Observed and expected behavior
+      description: Include sanitized errors if relevant.
     validations:
       required: true

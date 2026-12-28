@@ -26,11 +26,11 @@ def check_state_directory(path):
         app_data = windows_app_data().resolve()
         # The endpoint key and database inherit the current profile's private ACL.
         if path == app_data or not path.is_relative_to(app_data):
-            raise ValueError("No Windows, use um diretório de estado dentro de %LOCALAPPDATA%.")
+            raise ValueError("On Windows, use a state directory under %LOCALAPPDATA%.")
         path.mkdir(parents=True, exist_ok=True)
         return path
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError("Use um diretório de estado próprio com permissões 0700.")
+        raise ValueError("Use a private state directory with 0700 permissions.")
     return path

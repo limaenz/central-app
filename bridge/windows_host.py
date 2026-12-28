@@ -40,7 +40,7 @@ def launcher(browser, directory, checkout):
             output.write(expected)
     except FileExistsError:
         if target.read_bytes() != expected:
-            raise ValueError(f"Já existe um lançador diferente em {target}.") from None
+            raise ValueError(f"A different launcher already exists at {target}.") from None
     return target
 
 
@@ -55,4 +55,4 @@ def register_manifest(browser, target):
             winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(target))
         else:
             if kind != winreg.REG_SZ or actual != str(target):
-                raise ValueError(f"Já existe um cadastro diferente em HKCU\\{registry_path}.")
+                raise ValueError(f"A different registration already exists at HKCU\\{registry_path}.")

@@ -96,7 +96,7 @@ test("Chromium leaves Outlook read-only and refuses a conflicting Teams destinat
     assert.equal(mail.result.messages[0].text, "Texto fictício da ata.");
     const forbidden = await command(outlook, mailId, "reply", { text: "Esse envio é proibido" });
     assert.equal(forbidden.ok, false);
-    assert.match(forbidden.error, /somente para leitura/);
+    assert.match(forbidden.error, /read-only/);
     assert.equal(await outlook.locator("main").getAttribute("data-failed"), null);
     const teams = await page(browser, "teams");
     await teams.evaluate(() => {

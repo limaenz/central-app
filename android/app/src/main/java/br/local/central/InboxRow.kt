@@ -14,7 +14,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -70,7 +69,7 @@ internal class ShortClock(private val locale: Locale, private val yesterday: Str
 
 @Composable
 internal fun rememberShortClock(): ShortClock {
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = Locale.US
     val use24Hour = DateFormat.is24HourFormat(LocalContext.current)
     val yesterday = stringResource(R.string.chat_yesterday)
     val zone = ZoneId.systemDefault()

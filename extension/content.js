@@ -848,7 +848,7 @@
       }
       return null;
     }, 2200);
-    if (!prepared) throw new Error("O Outlook não confirmou os controles de busca na aba vinculada.");
+    if (!prepared) throw new Error("Outlook did not confirm the search controls in the linked tab.");
     return prepared;
   }
 
@@ -857,7 +857,7 @@
     const priorFocus = document.activeElement;
     const surface = await openSearchSurface(current);
     if (!surface || blockedBySearch(current) || surface.controls.input.value || !canFocusSearch(surface.controls.input, priorFocus)) {
-      throw new Error("A aba não apresentou uma busca disponível ou já está sendo usada.");
+      throw new Error("Search is unavailable or the tab is busy.");
     }
     const { controls, scope } = surface;
     searchGuard = { scope, list: listFor(current) };
@@ -881,14 +881,14 @@
         if (prepared.fixture) return candidate.input === prepared.input ? candidate : null;
         return candidate.exit && document.activeElement === candidate.input ? candidate : null;
       }, 2200);
-      if (!live) throw new Error("A aba mudou ou não confirmou o controle de busca.");
+      if (!live) throw new Error("The tab changed or did not confirm the search control.");
       submitted = true;
       live.submit.click();
       const results = await waitFor(() => {
         const found = resolved();
         return found?.region.getAttribute("aria-busy") !== "true" ? found : null;
       }, 4000);
-      if (!results) throw new Error("A aba não confirmou os resultados da busca.");
+      if (!results) throw new Error("The tab did not confirm the search results.");
       hasResult = true;
       return {
         items: results.empty ? [] : [...collect(current, results.region).values()].slice(0, 60).map(({ item }) => item),
@@ -913,7 +913,7 @@
       }
       searchInProgress = false;
       if (session() === current && !blockedBySearch(current)) publish(true, true);
-      else if (hasResult) throw new Error("A aba não confirmou o retorno à lista original após a busca.");
+      else if (hasResult) throw new Error("The tab did not confirm its return to the original list.");
     }
   }
 
@@ -994,7 +994,7 @@
       const entry = teamsSearchEntry();
       return session() === current && view?.route === initialRoute && entry && canFocusTeamsSearch(entry.input, priorFocus, current) ? { view, entry } : null;
     }, 1200);
-    if (!initial || initial.entry.input?.value) throw new Error("O Teams não apresentou a pesquisa global em uma visão compatível.");
+    if (!initial || initial.entry.input?.value) throw new Error("Teams did not display global search in a supported view.");
 
     const { view, entry } = initial;
     let written = false;
@@ -1011,7 +1011,7 @@
         const allowedFocus = document.activeElement === entry.opener ? entry.opener : priorFocus;
         return candidate && !candidate.value && canFocusTeamsSearch(candidate, allowedFocus, current) ? candidate : null;
       }, 1600);
-      if (!input) throw new Error("O Teams não abriu o campo da pesquisa global.");
+      if (!input) throw new Error("Teams did not open the global search field.");
       input.focus();
       if (!originalTeamsView(current, view) || document.activeElement !== input || input.value) {
         throw new Error("A aba mudou antes da pesquisa do Teams.");
@@ -1023,7 +1023,7 @@
         return originalTeamsView(current, view) && candidate?.input?.value === query &&
           document.activeElement === candidate.input ? candidate.form : null;
       }, 1400);
-      if (!submittedForm) throw new Error("O Teams não confirmou o termo no campo de pesquisa.");
+      if (!submittedForm) throw new Error("Teams did not confirm the search query.");
       submitted = true;
       submittedForm.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true, composed: true }));
       const all = await waitFor(() => {
@@ -1032,7 +1032,7 @@
         return session() === current && heading && panel && teamsSearchEntry()?.input?.value === query ?
           { heading, panel } : null;
       }, 3300);
-      if (!all) throw new Error("O Teams não confirmou a pesquisa global.");
+      if (!all) throw new Error("Teams did not confirm global search.");
       header = all.heading;
       const messages = unique(header, '[role="tab"][data-tid="messages-tab"]');
       if (!messages || !/^(?:mensagens|messages)$/iu.test(buttonLabel(messages))) {
@@ -1040,7 +1040,7 @@
           completed = true;
           return { items: [], partial: false };
         }
-        throw new Error("O Teams não apresentou a aba Mensagens.");
+        throw new Error("Teams did not show the Messages tab.");
       }
       messages.click();
       const matchesFound = await waitFor(() => {
@@ -1053,7 +1053,7 @@
         const items = teamsMessageResults(panel);
         return items.length ? { items, partial: true } : null;
       }, 3300);
-      if (!matchesFound) throw new Error("O Teams não confirmou os resultados da aba Mensagens.");
+      if (!matchesFound) throw new Error("Teams did not confirm the results in the Messages tab.");
       completed = true;
       return matchesFound;
     } finally {
@@ -1068,7 +1068,7 @@
       const restored = await waitFor(() => originalTeamsView(current, view) && !teamsSearchEntry()?.input?.value, 1700);
       searchInProgress = false;
       if (restored) publish(true, true);
-      else if (completed) throw new Error("O Teams não confirmou o retorno ao chat original.");
+      else if (completed) throw new Error("Teams did not confirm its return to the original chat.");
     }
   }
 
@@ -1078,14 +1078,14 @@
     if (existing) return existing;
     // Teams may briefly unmount its list while rendering a new snapshot.
     const row = reading || current.name === "outlook" ? await waitFor(getRow, 1500) : getRow();
-    if (!row) throw new Error("O item não está disponível na lista atual.");
+    if (!row) throw new Error("This item is unavailable in the current list.");
     const anchor = row.element.matches("a[href]") ? row.element :
       [...row.element.querySelectorAll("a[href]")].find(link => hrefRef(link, current) === target.ref);
     const button = row.element.matches('button,[role="button"],[role="treeitem"],[role="option"]') ?
       row.element : null;
     const control = anchor ?? button;
     if (!control || (anchor && hrefRef(anchor, current) !== target.ref)) {
-      throw new Error("O navegador não apresentou um controle seguro para abrir o item.");
+      throw new Error("The browser did not expose a verified control for opening this item.");
     }
     if (reading && getRow()?.element !== row.element) throw new Error("A lista mudou durante a leitura.");
     const previous = reading ? new Set(matches(document, current.spec.message).map(messageId).filter(Boolean)) : null;
@@ -1096,7 +1096,7 @@
       // Teams can switch the thread ID before replacing the previous messages.
       return matches(panel, current.spec.message).some(node => previous.has(messageId(node))) ? null : panel;
     }, (reading || current.name === "outlook") && !document.hidden ? 5000 : 3000);
-    if (!opened) throw unshown("A aba não confirmou o item selecionado.");
+    if (!opened) throw unshown("The tab did not confirm the selected item.");
     return opened;
   }
 
@@ -1205,7 +1205,7 @@
 
   function page(messages, before = null, hasEarlier = true, limit = 25) {
     const index = before ? messages.findIndex(message => message.id === before) : messages.length;
-    if (index < 0) throw new Error("O navegador não confirmou a posição no histórico.");
+    if (index < 0) throw new Error("The browser did not confirm the history position.");
     // Reuse rows already loaded by Teams. Bound the serialized payload even
     // when long messages require JSON escaping in Native Messaging.
     let start = index;
@@ -1256,7 +1256,7 @@
     const panel = command.probe !== undefined
       ? currentPanel()
       : await openTarget(current, command.id, target, teams);
-    if (!panel) throw new Error("A conversa não está aberta.");
+    if (!panel) throw new Error("The conversation is not open.");
     const ensurePanel = () => currentPanel() === panel;
     if (current.name === "outlook") {
       if (command.before) return { messages: [], before: null };
@@ -1266,7 +1266,7 @@
         const images = node ? mailImages(node, !value) : [];
         return value || images.length ? { value, images } : null;
       }, 5000);
-      if (!shown || !ensurePanel()) throw unshown("O Outlook ainda não apresentou o corpo do e-mail.");
+      if (!shown || !ensurePanel()) throw unshown("Outlook has not displayed the email body.");
       const { value, images } = shown;
       if (images.length) await waitFor(() => !ensurePanel() || images.every(img => img.complete), 1500);
       if (!ensurePanel()) throw new Error("O e-mail mudou durante a leitura.");
@@ -1288,7 +1288,7 @@
         const viewport = unique(panel, spec.liveHistory) ?? unique(panel, spec.history);
         if (viewport && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 3) {
           if (document.hasFocus() && (command.probe !== undefined || viewport.matches(spec.liveHistory))) {
-            throw new Error("O Teams está exibindo mensagens anteriores.");
+            throw new Error("Teams is displaying older messages.");
           }
           viewport.scrollTop = viewport.scrollHeight;
           settled = false;
@@ -1313,7 +1313,7 @@
       return loaded.length ? loaded : null;
     }, 4000);
     if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
-    if (!messages) throw unshown("O Teams ainda não apresentou mensagens identificáveis.");
+    if (!messages) throw unshown("Teams has not displayed identifiable messages.");
     const resultPage = (rows, before = null, hasEarlier = true, limit = 25) => {
       const result = page(rows, before, hasEarlier, limit);
       let remaining = 240000;
@@ -1343,7 +1343,7 @@
         if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
         media.clear();
         messages = readTeams(panel, spec, media);
-        if (!messages.length) throw new Error("Histórico indisponível.");
+        if (!messages.length) throw new Error("History is unavailable.");
       }
       return { ...resultPage(messages, null, true, command.binding ? 80 : 25), monitored: true };
     }
@@ -1393,11 +1393,11 @@
     const composer = unique(panel, spec.composer);
     const outgoing = body(command.text, 4000);
     if (!composer || composerText(composer) || !stillOpen()) {
-      return { state: "failed", error: "Compositor indisponível ou com um rascunho existente." };
+      return { state: "failed", error: "The composer is unavailable or already has a draft." };
     }
     composer.focus();
     if (document.activeElement !== composer || !stillOpen() || composerText(composer)) {
-      return { state: "failed", error: "Não foi possível selecionar o compositor exclusivo do chat." };
+      return { state: "failed", error: "Could not select the composer for this conversation." };
     }
     if (composer.matches('[data-tid="ckeditor"].ck-editor__editable')) {
       // Let CKEditor apply the plain text to its own model, including in a background tab.
@@ -1413,7 +1413,7 @@
       return submitAvailable(candidate) ? candidate : null;
     }, 1500);
     if (!send || !stillOpen() || composerText(composer) !== outgoing || unique(panel, spec.send) !== send) {
-      return { state: "failed", error: "O Teams não confirmou o rascunho e o destino antes do envio." };
+      return { state: "failed", error: "Teams did not confirm the draft and recipient before sending." };
     }
     const existing = new Set(readTeams(panel, spec).map(message => message.id));
     const dispatchedAt = Date.now();
@@ -1428,7 +1428,7 @@
     } catch {
       // A failed observation after invoking the control cannot establish the delivery outcome.
     }
-    return { state: "uncertain", error: "A página ainda não confirmou a nova mensagem." };
+    return { state: "uncertain", error: "The page has not confirmed the new message." };
   }
 
   async function run(command) {
@@ -1437,10 +1437,10 @@
     const current = session();
     const target = ["search", "refresh"].includes(command.action) ? { source: command.source } : parseId(command.id);
     if (!current || current.name !== target.source || (command.binding !== undefined && command.binding !== current.binding)) {
-      return { ok: false, error: "A aba da origem está indisponível ou mudou de vínculo." };
+      return { ok: false, error: "The source tab is unavailable or its binding changed." };
     }
     if (busy) {
-      const error = "Há outra operação em andamento nesta aba.";
+      const error = "Another operation is already running in this tab.";
       return command.action === "reply" ? { ok: true, result: { state: "failed", error } } :
         { ok: false, error };
     }
@@ -1449,7 +1449,7 @@
       await gathering;
       if (command.action === "refresh") {
         const confirmed = await publish(true, true, true);
-        return confirmed ? { ok: true } : { ok: false, error: "A aba não apresentou uma lista disponível." };
+        return confirmed ? { ok: true } : { ok: false, error: "The tab did not display an available list." };
       }
       const result = command.action === "search" ? await (current.name === "teams" && !current.fixture ?
         searchTeams(current, command.query) : search(current, command.query)) :

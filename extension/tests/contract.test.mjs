@@ -37,11 +37,11 @@ test("stable source identities and navigation are same origin", () => {
 
 test("Outlook is read-only and unsupported operations fail closed", () => {
   assert.equal(validateCommand({ type: "command", requestId: "1", id: team, action: "reply", text: "Olá" }), null);
-  assert.match(validateCommand({ type: "command", requestId: "2", id: mail, action: "reply", text: "Olá" }), /somente para leitura/);
+  assert.match(validateCommand({ type: "command", requestId: "2", id: mail, action: "reply", text: "Olá" }), /read-only/);
   assert.equal(validateCommand({ type: "command", requestId: "3", id: mail, action: "history" }), null);
-  assert.match(validateCommand({ type: "command", requestId: "4", id: team, action: "history", before: {} }), /inválido/);
+  assert.match(validateCommand({ type: "command", requestId: "4", id: team, action: "history", before: {} }), /invalid/i);
   assert.match(validateCommand({ type: "command", requestId: "5", id: team, action: "reply", text: "   " }), /vazia/);
-  assert.match(validateCommand({ type: "command", requestId: "6", id: team, action: "navigate" }), /desconhecida/);
+  assert.match(validateCommand({ type: "command", requestId: "6", id: team, action: "navigate" }), /unknown/i);
 });
 
 test("relative times do not create invented event timestamps", () => {

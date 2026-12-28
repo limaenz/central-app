@@ -70,7 +70,7 @@ async function unavailable(selection, source, binding, status = "unavailable") {
 }
 
 function stoppedError() {
-  return new Error("Conexão pausada ou aba indisponível.");
+  return new Error("The connection is paused or the tab is unavailable.");
 }
 
 async function attach(binding, reset) {
@@ -339,7 +339,7 @@ async function command(connection, message) {
       return retried;
     } catch {
       if (message.action === "reply") {
-        return { ok: true, result: { state: "uncertain", error: "A aba mudou durante a operação." } };
+        return { ok: true, result: { state: "uncertain", error: "The tab changed during the operation." } };
       }
       // Reconnect a missing content listener once, without activating or
       // reloading the tab. No recovery path may replay a send.
@@ -376,7 +376,7 @@ async function onPopup(message) {
       const page = classify(current.url, fixtureAllowed);
       if (!page || current.url !== message.url || !await api.permissions.contains({
         origins: [`${page.origin}/*`]
-      })) throw new Error("Selecione uma aba permitida do Teams ou Outlook.");
+      })) throw new Error("Select an authorized Teams or Outlook tab.");
       const old = selection.sources[page.name];
       const oldTab = old && await api.tabs.get(old.tabId).catch(() => null);
       if (oldTab && !oldTab.frozen && !oldTab.discarded) await stopTab(old);
@@ -402,7 +402,7 @@ async function onPopup(message) {
       await ensureConnected(selection);
       return { ok: true };
     default:
-      return { error: "Operação inválida." };
+      return { error: "Invalid operation." };
   }
 }
 

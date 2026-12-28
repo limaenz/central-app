@@ -73,7 +73,7 @@ class State:
             self._migrate()
             self.db.execute(
                 "UPDATE replies SET state='uncertain', error=? WHERE state='pending'",
-                ("O serviço reiniciou antes de confirmar o envio.",),
+                ("The service restarted before confirming delivery.",),
             )
 
     def _migrate(self):

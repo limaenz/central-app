@@ -1,17 +1,17 @@
-name: Sugerir uma melhoria
-description: Proponha uma mudança no app, na extensão, na ponte ou na documentação
+name: Request a feature
+description: Propose an improvement to the app, extension, bridge, or documentation
 body:
   - type: textarea
     id: problem
     attributes:
-      label: Qual problema a melhoria resolve?
-      description: Descreva o fluxo atual com um exemplo fictício, se necessário.
+      label: Problem
+      description: Describe the current workflow using a fictional example if needed.
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: O que deve acontecer?
-      description: Explique a mudança que você espera perceber ao usar a Central.
+      label: Expected behavior
+      description: Explain what you would like to happen.
     validations:
       required: true

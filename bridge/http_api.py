@@ -57,18 +57,18 @@ class ApiHandler(BaseHTTPRequestHandler):
     def body(self):
         length = self.headers.get("Content-Length", "")
         if not length.isascii() or not length.isdecimal() or len(length) > 6:
-            raise ApiError(400, "invalid_length", "Corpo da requisição inválido.")
+            raise ApiError(400, "invalid_length", "Invalid request body.")
         size = int(length)
         if size > MAX_HTTP_BODY:
-            raise ApiError(413, "too_large", "Requisição grande demais.")
+            raise ApiError(413, "too_large", "Request is too large.")
         if self.headers.get_content_type() != "application/json":
             raise ApiError(415, "invalid_content_type", "Envie um objeto JSON.")
         try:
             value = json.loads(self.rfile.read(size))
         except (ValueError, UnicodeError) as exc:
-            raise InvalidMessage("JSON inválido.") from exc
+            raise InvalidMessage("Invalid JSON.") from exc
         if not isinstance(value, dict):
-            raise InvalidMessage("JSON inválido.")
+            raise InvalidMessage("Invalid JSON.")
         return value
 
     def authenticate(self):
@@ -86,10 +86,10 @@ class ApiHandler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/v1/pair":
             code = self.body().get("code")
             if not isinstance(code, str) or len(code) != 8 or not code.isascii() or not code.isdecimal():
-                raise ApiError(400, "invalid_code", "Informe os oito dígitos do código.")
+                raise ApiError(400, "invalid_code", "Enter the eight-digit code.")
             token = state.pair(code)
             if not token:
-                raise ApiError(401, "invalid_code", "Código inválido, usado ou expirado.")
+                raise ApiError(401, "invalid_code", "The code is invalid, already used, or expired.")
             return 200, {"token": token}
 
         self.authenticate()
@@ -98,14 +98,14 @@ class ApiHandler(BaseHTTPRequestHandler):
             revision = query.get("revision", [""])[0]
             seconds = query.get("seconds", [""])[0]
             if len(revision) != 32 or any(c not in "0123456789abcdef" for c in revision) or seconds not in ("8", "20"):
-                raise InvalidMessage("Espera inválida.")
+                raise InvalidMessage("Invalid wait period.")
             changed = router.wait_for_change(revision, int(seconds))
             self.authenticate()
             return 200, {"changed": changed}
         if method == "GET" and path == "/v1/inbox":
             after = parse_qs(url.query).get("after", ["0"])[0]
             if len(after) > 18 or not after.isascii() or not after.isdecimal():
-                raise InvalidMessage("Cursor inválido.")
+                raise InvalidMessage("Invalid cursor.")
             return 200, router.inbox(int(after))
         if method == "POST" and path == "/v1/items":
             return 200, state.query_items(self.body())
@@ -115,14 +115,14 @@ class ApiHandler(BaseHTTPRequestHandler):
             sources = (enum(source, "source", SOURCES),) if source is not None else SOURCES
             bindings = data.get("bindings", {})
             if not isinstance(bindings, dict) or set(bindings).difference(SOURCES):
-                raise InvalidMessage("Vínculos inválidos.")
+                raise InvalidMessage("Invalid bindings.")
             requested = {
                 origin: field(bindings.get(origin), "binding", 200, optional=True)
                 for origin in sources
             }
             automatic = data.get("automatic", False)
             if type(automatic) is not bool:
-                raise InvalidMessage("Modo de atualização inválido.")
+                raise InvalidMessage("Invalid refresh mode.")
             return 200, {"sources": router.refresh(requested, automatic)}
         if method == "POST" and path == "/v1/search":
             data = self.body()
@@ -136,15 +136,15 @@ class ApiHandler(BaseHTTPRequestHandler):
             data = self.body()
             item_id = data.get("id")
             if item_source(item_id) != "teams":
-                raise InvalidMessage("Imagem inválida.")
+                raise InvalidMessage("Invalid image.")
             binding = self.binding(data, "teams")
             message_id = field(data.get("messageId"), "messageId", 240)
             index, edge = data.get("index"), data.get("edge")
             if (not binding or not message_id or type(index) is not int or not 0 <= index < 4
                     or type(edge) is not int or not 1 <= edge <= 2048):
-                raise InvalidMessage("Imagem inválida.")
+                raise InvalidMessage("Invalid image.")
             if not state.has_item(item_id):
-                raise ApiError(404, "item_unknown", "Este item não está na central.")
+                raise ApiError(404, "item_unknown", "This item is not in Central.")
             return 200, router.image(item_id, binding, message_id, index, edge)
         if method == "POST" and path == "/v1/history":
             data = self.body()
@@ -152,10 +152,10 @@ class ApiHandler(BaseHTTPRequestHandler):
             binding = self.binding(data, item_source(item_id))
             before = field(data.get("before"), "before", 3000, optional=True)
             if not state.has_item(item_id):
-                raise ApiError(404, "item_unknown", "Este item não está na central.")
+                raise ApiError(404, "item_unknown", "This item is not in Central.")
             probe = field(data.get("probe"), "probe", 240, optional=True)
             if probe is not None and (before is not None or not binding or item_source(item_id) != "teams"):
-                raise InvalidMessage("Consulta de conversa inválida.")
+                raise InvalidMessage("Invalid conversation request.")
             return 200, router.history(item_id, before, binding, probe)
         if method == "POST" and path == "/v1/replies":
             return self.reply(self.body())
@@ -163,14 +163,14 @@ class ApiHandler(BaseHTTPRequestHandler):
             item = state.reply(reply_id(path.removeprefix("/v1/replies/")))
             if item is not None:
                 return 200, item
-            raise ApiError(404, "reply_unknown", "Envio não encontrado.")
-        raise ApiError(404, "not_found", "Recurso não encontrado.")
+            raise ApiError(404, "reply_unknown", "Reply not found.")
+        raise ApiError(404, "not_found", "Resource not found.")
 
     def binding(self, data, source):
         supplied = field(data.get("binding"), "binding", 200, optional=True)
         expected, _ = self.server.state.source_identity(source)
         if supplied != expected:
-            raise ApiError(409, "binding_changed", "A aba vinculada mudou. Atualize este item na Central.")
+            raise ApiError(409, "binding_changed", "The linked tab changed. Refresh this item in Central.")
         return supplied
 
     def reply(self, data):
@@ -178,19 +178,19 @@ class ApiHandler(BaseHTTPRequestHandler):
         router = self.server.router
         item_id = data.get("id")
         if item_source(item_id) != "teams":
-            raise ApiError(403, "read_only", "O Outlook está em modo de leitura.")
+            raise ApiError(403, "read_only", "Outlook is read-only.")
         binding = self.binding(data, "teams")
         request_id = reply_id(data.get("requestId"))
         text = field(data.get("text"), "text", 4000)
         if not text.strip():
-            raise InvalidMessage("Digite uma mensagem.")
+            raise InvalidMessage("Enter a message.")
         if state.reply(request_id) is None and not state.has_item(item_id):
-            raise ApiError(404, "item_unknown", "Este chat não está na central.")
+            raise ApiError(404, "item_unknown", "This chat is not in Central.")
         status, value = state.claim_reply(request_id, item_id, text, binding)
         if status == "binding_changed":
-            raise ApiError(409, status, "A aba vinculada mudou. Atualize este item na Central.")
+            raise ApiError(409, status, "The linked tab changed. Refresh this item in Central.")
         if status == "conflict":
-            raise ApiError(409, "reply_conflict", "Já existe outra operação com este identificador.")
+            raise ApiError(409, "reply_conflict", "Another operation already uses this ID.")
         if status == "claimed":
             threading.Thread(target=router.send_reply, args=(request_id, item_id, text, binding), daemon=True).start()
         return 200, value
@@ -202,7 +202,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             except ApiError as exc:
                 code, value = exc.status, {"error": str(exc), "code": exc.code}
             except (InvalidMessage, ValueError):
-                code, value = 400, {"error": "Dados da requisição inválidos.", "code": "invalid_input"}
+                code, value = 400, {"error": "Invalid request data.", "code": "invalid_input"}
             except BrowserError as exc:
                 code, value = 503, {"error": str(exc), "code": "browser_unavailable"}
             self.respond(code, value)
@@ -218,7 +218,7 @@ class ApiHandler(BaseHTTPRequestHandler):
 
 def reply_id(value):
     if not isinstance(value, str) or len(value) != 36:
-        raise InvalidMessage("Identificador de envio inválido.")
+        raise InvalidMessage("Invalid reply ID.")
     return str(uuid.UUID(value))
 
 

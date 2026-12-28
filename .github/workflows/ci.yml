@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   bridge:
-    name: Ponte Python
+    name: Python bridge
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -22,11 +22,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
-      - name: Testes da ponte local
+      - name: Test the local bridge
         run: python3 -m unittest discover -s tests -v
 
   bridge-windows:
-    name: Ponte e lançador no Windows
+    name: Windows bridge and launcher
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -36,11 +36,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
-      - name: Testes do IPC, do registro e do lançador
+      - name: Test IPC, registration, and launcher
         run: python -m unittest discover -s tests -p test_windows_bridge.py -v
 
   extension:
-    name: Extensão e integração em Chromium
+    name: Chromium extension and integration
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -54,32 +54,32 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.11'
-      - name: Verificar versões e reproduzir os pacotes
+      - name: Verify versions and package reproducibility
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             scripts/package-release.sh --check "$GITHUB_REF_NAME"
           else
             scripts/package-release.sh --check
           fi
-      - name: Dependências de teste
+      - name: Install test dependencies
         working-directory: extension
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: Testes da extensão
+      - name: Test the extension
         working-directory: extension
         run: npm test
-      - name: Integração com Native Messaging
+      - name: Test Native Messaging integration
         env:
           PLAYWRIGHT_MODULE: ${{ github.workspace }}/extension/node_modules/playwright
         run: node tests/browser_integration.cjs
-      - name: Gerar pacotes da extensão
+      - name: Build extension packages
         run: |
           node extension/build-package.mjs chromium "$RUNNER_TEMP/central-chromium"
           node extension/build-package.mjs firefox "$RUNNER_TEMP/central-firefox"
 
   android:
-    name: APK, testes e lint do Android
+    name: Android build, tests, and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -91,10 +91,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
-      - name: Plataforma e ferramentas do Android
+      - name: Install Android platform and tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platforms;android-36 build-tools;35.0.0 build-tools;36.0.0'
-      - name: Compilar, testar e analisar
+      - name: Build, test, and lint
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease

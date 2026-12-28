@@ -5,17 +5,17 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [target, output, flag] = process.argv.slice(2);
 if (!["chromium", "firefox"].includes(target) || !output || (flag && flag !== "--fixture")) {
-  console.error("Uso: node extension/build-package.mjs chromium|firefox <nova-pasta> [--fixture]");
+  console.error("Usage: node extension/build-package.mjs chromium|firefox <new-directory> [--fixture]");
   process.exit(2);
 }
 
 const destination = path.resolve(output);
 if (destination === here || destination.startsWith(here + path.sep)) {
-  throw new Error("Use uma nova pasta fora de extension/.");
+  throw new Error("Use a new directory outside extension/.");
 }
 try {
   await lstat(destination);
-  throw new Error("O destino já existe. Informe uma nova pasta.");
+  throw new Error("The destination already exists. Specify a new directory.");
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
@@ -27,7 +27,7 @@ if (target === "firefox") {
   manifest.browser_specific_settings = { gecko: { id: "central-trabalho@local", strict_min_version: "128.0" } };
 }
 if (flag === "--fixture") {
-  manifest.name += " (teste local)";
+  manifest.name += " (local test)";
   // Browser match patterns permit localhost on every port. The runtime additionally pins port and path.
   manifest.optional_host_permissions.push("http://127.0.0.1/*");
 }

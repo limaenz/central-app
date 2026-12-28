@@ -18,7 +18,7 @@ SECRETS = {
     "chave do Tailscale": r"\btskey-[a-z]+-[A-Za-z0-9]{8,}",
     "JWT": r"\beyJ[A-Za-z0-9_-]{16,}\.eyJ[A-Za-z0-9_-]{16,}",
     "pasta pessoal": r"(?:/home/|/Users/|[A-Za-z]:\\\\?Users\\\\?)(?!(?:runner|user|usuario|example)\b)[A-Za-z0-9][\w.-]*",
-    "endereço de rede Tailscale": r"\b(?:tail[0-9a-f]{4,}|[a-z]+-[a-z]+)\.ts\.net\b",
+    "Tailscale network address": r"\b(?:tail[0-9a-f]{4,}|[a-z]+-[a-z]+)\.ts\.net\b",
     "e-mail": r"\b[\w.+-]+@(?:gmail|hotmail|outlook|live|yahoo|icloud|proton|protonmail)\.[a-z.]{2,}\b",
 }
 
@@ -30,7 +30,7 @@ class RepositoryTest(unittest.TestCase):
         listing = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                  cwd=ROOT, capture_output=True)
         if listing.returncode:
-            self.skipTest("Código baixado sem o histórico do Git.")
+            self.skipTest("Source archive has no Git history.")
         patterns = {name: re.compile(pattern) for name, pattern in SECRETS.items()}
         found = []
         for name in filter(None, listing.stdout.decode().split("\0")):

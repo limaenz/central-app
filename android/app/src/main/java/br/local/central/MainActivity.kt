@@ -51,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -291,7 +290,7 @@ internal fun ConnectionDetails(state: CentralState, central: Central, problemsOn
 @Composable
 internal fun formatTime(value: Long): String {
     if (value <= 0L) return ""
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = Locale.US
     val use24Hour = DateFormat.is24HourFormat(LocalContext.current)
     val zone = ZoneId.systemDefault()
     val formatter = remember(locale, use24Hour, zone) {

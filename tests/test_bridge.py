@@ -94,7 +94,7 @@ class BridgeTest(unittest.TestCase):
         )
         self.addCleanup(self.stop, service)
         address = service.stdout.readline().strip()
-        self.url = address.removeprefix("API local em ")
+        self.url = address.removeprefix("Local API at ")
         self.assertTrue(self.url.startswith("http://127.0.0.1:"), address)
         code_line = service.stdout.readline().strip()
         self.code = re.search(r"\b[0-9]{8}\b", code_line).group()
@@ -301,7 +301,7 @@ class BridgeTest(unittest.TestCase):
             env=self.env, cwd=ROOT, capture_output=True, text=True, timeout=5,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("requer TLS", result.stderr)
+        self.assertIn("requires TLS", result.stderr)
 
     def test_metadata_filter_pagination_and_ephemeral_native_search(self):
         def receive(host, command):

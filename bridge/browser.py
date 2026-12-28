@@ -63,16 +63,16 @@ class BrowserPeer:
         pending = Pending()
         with self.lock:
             if self.closed:
-                raise BrowserError("A extensão está desconectada.")
+                raise BrowserError("The extension is disconnected.")
             self.pending[request_id] = pending
         try:
             with self.write_lock:
                 write_frame(self.output, request)
             if not pending.done.wait(timeout) or pending.value is None:
-                raise BrowserError("O navegador não confirmou a operação.", delivered=True)
+                raise BrowserError("The browser did not confirm the operation.", delivered=True)
             return pending.value
         except OSError as exc:
-            raise BrowserError("A conexão com a extensão foi interrompida.", delivered=True) from exc
+            raise BrowserError("The extension connection was interrupted.", delivered=True) from exc
         finally:
             with self.lock:
                 self.pending.pop(request_id, None)
@@ -230,25 +230,25 @@ class BrowserRouter:
         # finishing that read. Give the next read a short, bounded turn.
         wait = 2 if source == "teams" and action == "history" else 0
         if not activity.acquire(timeout=wait):
-            raise BrowserError("O navegador já está atendendo a outra ação nesta origem.")
+            raise BrowserError("The browser is already handling another action for this source.")
         try:
             with self.lock:
                 endpoint = self.sources.get(source, BrowserSource(None, "unavailable"))
                 status = endpoint.status
                 request_id = f"bridge-{next(self.ids)}"
             if status == "signed_out":
-                raise BrowserError("Entre novamente na conta pelo navegador do computador.")
+                raise BrowserError("Sign in again in the desktop browser.")
             if action == "search":
                 if not endpoint.can_search(status):
-                    raise BrowserError("A busca nesta origem está indisponível.")
+                    raise BrowserError("Search is unavailable for this source.")
             elif action == "refresh" or action == "history" and binding and extra.get("probe") is None:
                 # Opening an item may wake its page. Periodic checks need a live one.
                 if not endpoint.peer or not binding or status not in ("ready", "frozen", "stale", "unavailable", "discarded"):
-                    raise BrowserError("A aba vinculada está indisponível.")
+                    raise BrowserError("The linked tab is unavailable.")
             elif not endpoint.peer or status != "ready":
-                raise BrowserError("A extensão ou a aba selecionada está indisponível.")
+                raise BrowserError("The extension or the selected tab is unavailable.")
             if endpoint.binding != binding:
-                raise BrowserError("A aba vinculada mudou. Atualize este item na Central.")
+                raise BrowserError("The linked tab changed. Refresh this item in Central.")
             request = {"type": "command", "requestId": request_id, "action": action, **extra}
             if action in ("search", "refresh"):
                 request["source"] = source
@@ -259,11 +259,11 @@ class BrowserRouter:
             with self.lock:
                 latest = self.sources.get(source)
                 if not latest or latest.peer is not endpoint.peer or latest.binding != endpoint.binding:
-                    raise BrowserError("A vinculação mudou durante a operação.", delivered=True)
+                    raise BrowserError("The binding changed during the operation.", delivered=True)
                 if action == "refresh" and (
                     latest.status != "ready" or latest.reported <= endpoint.reported
                 ):
-                    raise BrowserError("A aba não confirmou novos dados.", delivered=True)
+                    raise BrowserError("The tab did not confirm new data.", delivered=True)
             return response
         finally:
             activity.release()
@@ -275,7 +275,7 @@ class BrowserRouter:
         response = self.command(item_source(item_id), "history", binding=binding, id=item_id, **extras)
         if response.get("ok") is True:
             return history_result(response.get("result"))
-        raise BrowserError("O navegador não conseguiu abrir este item.")
+        raise BrowserError("The browser could not open this item.")
 
     def image(self, item_id, binding, message_id, index, edge):
         response = self.command("teams", "image", binding=binding, id=item_id,
@@ -283,13 +283,13 @@ class BrowserRouter:
         result = response.get("result")
         if response.get("ok") is True and isinstance(result, dict):
             return {"image": jpeg_field(result.get("image"), 480000)}
-        raise BrowserError("A imagem não está disponível nesta conversa.")
+        raise BrowserError("The image is unavailable in this conversation.")
 
     def search(self, source, query, binding=None):
         response = self.command(source, "search", binding=binding, query=query)
         if response.get("ok") is True:
             return native_search_result(source, response.get("result"))
-        raise BrowserError("O navegador não conseguiu pesquisar nesta origem.")
+        raise BrowserError("The browser could not search this source.")
 
     def refresh(self, bindings, automatic=False):
         def refresh_source(source, binding):
@@ -320,11 +320,11 @@ class BrowserRouter:
                     self.state.finish_reply(request_id, state, error or "O navegador recusou o envio.")
                     return
             # A malformed or negative response cannot establish whether Send was pressed.
-            self.state.finish_reply(request_id, "uncertain", "O Teams não confirmou o envio. Confira o chat.")
+            self.state.finish_reply(request_id, "uncertain", "Teams did not confirm delivery. Check the conversation.")
         except BrowserError as exc:
             self.state.finish_reply(request_id, "uncertain" if exc.delivered else "failed", str(exc))
         except (InvalidMessage, OSError):
-            self.state.finish_reply(request_id, "uncertain", "O Teams não confirmou o envio. Confira o chat.")
+            self.state.finish_reply(request_id, "uncertain", "Teams did not confirm delivery. Check the conversation.")
 
 
 class BrowserHandler(socketserver.StreamRequestHandler):

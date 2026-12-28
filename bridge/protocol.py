@@ -61,10 +61,10 @@ def item_source(item_id, *, search_result=False):
     item_id = field(item_id, "id", 1500)
     source, _, key = item_id.partition(":")
     if source not in SOURCES or not key or any(c.isspace() or ord(c) < 32 for c in key):
-        raise InvalidMessage("Identificador inválido.")
+        raise InvalidMessage("Invalid ID.")
     if source == "teams" and key.startswith("search:"):
         if not search_result or not re.fullmatch(r"search:[0-9]{1,3}", key):
-            raise InvalidMessage("Identificador de resultado inválido.")
+            raise InvalidMessage("Invalid result ID.")
     return source
 
 
@@ -72,46 +72,46 @@ def field(value, name, limit, *, optional=False):
     if value is None and optional:
         return None
     if not isinstance(value, str) or len(value) > limit:
-        raise InvalidMessage(f"Campo inválido: {name}.")
+        raise InvalidMessage(f"Invalid field: {name}.")
     try:
         value.encode("utf-8")
     except UnicodeError as exc:
-        raise InvalidMessage(f"Campo inválido: {name}.") from exc
+        raise InvalidMessage(f"Invalid field: {name}.") from exc
     return value
 
 
 def timestamp(value):
     if type(value) is not int or not 0 <= value <= 253402300799000:
-        raise InvalidMessage("Horário inválido.")
+        raise InvalidMessage("Invalid time.")
     return value
 
 
 def enum(value, name, values):
     if value not in values:
-        raise InvalidMessage(f"Campo inválido: {name}.")
+        raise InvalidMessage(f"Invalid field: {name}.")
     return value
 
 
 def optional_bool(value, name):
     if value is not None and type(value) is not bool:
-        raise InvalidMessage(f"Campo inválido: {name}.")
+        raise InvalidMessage(f"Invalid field: {name}.")
     return value
 
 
 def civil_time(value):
     civil = field(value, "civilTime", 16)
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", civil):
-        raise InvalidMessage("Horário local inválido.")
+        raise InvalidMessage("Invalid local time.")
     try:
         datetime.fromisoformat(civil)
     except ValueError as exc:
-        raise InvalidMessage("Horário local inválido.") from exc
+        raise InvalidMessage("Invalid local time.") from exc
     return civil
 
 
 def metadata_result(value):
     if not isinstance(value, dict):
-        raise InvalidMessage("Metadados inválidos.")
+        raise InvalidMessage("Invalid metadata.")
     clean = {}
     for name in ("sender", "folder", "section", "importance"):
         if value.get(name) is not None:
@@ -127,7 +127,7 @@ def metadata_result(value):
     if value.get("categories") is not None:
         categories = value["categories"]
         if not isinstance(categories, list) or len(categories) > 40:
-            raise InvalidMessage("Lista de categorias inválida.")
+            raise InvalidMessage("Invalid category list.")
         clean["categories"] = list(dict.fromkeys(field(tag, "category", 200) for tag in categories))
     return clean
 
@@ -148,15 +148,15 @@ def snapshot_context(message):
 
 def snapshot_items(source, items, *, search_result=False):
     if not isinstance(items, list) or len(items) > 250:
-        raise InvalidMessage("Lista de itens inválida.")
+        raise InvalidMessage("Invalid item list.")
     seen = set()
     clean = []
     for item in items:
         if not isinstance(item, dict):
-            raise InvalidMessage("Item inválido.")
+            raise InvalidMessage("Invalid item.")
         item_id = item.get("id")
         if item_source(item_id, search_result=search_result) != source or item.get("source", source) != source:
-            raise InvalidMessage("Origem do item inválida.")
+            raise InvalidMessage("Invalid item source.")
         if item_id in seen:
             raise InvalidMessage("Item repetido.")
         seen.add(item_id)
@@ -178,7 +178,7 @@ def snapshot_items(source, items, *, search_result=False):
 
 def native_search_result(source, value):
     if not isinstance(value, dict) or type(value.get("partial")) is not bool:
-        raise InvalidMessage("Resultado de busca inválido.")
+        raise InvalidMessage("Invalid search result.")
     items = snapshot_items(source, value.get("items"), search_result=True)
     return {
         "items": [
@@ -195,27 +195,27 @@ def jpeg_field(value, limit):
         try:
             jpeg = base64.b64decode(value, validate=True)
         except ValueError as exc:
-            raise InvalidMessage("Imagem inválida.") from exc
+            raise InvalidMessage("Invalid image.") from exc
         if not jpeg.startswith(b"\xff\xd8\xff") or not jpeg.endswith(b"\xff\xd9"):
-            raise InvalidMessage("Imagem inválida.")
+            raise InvalidMessage("Invalid image.")
     return value
 
 
 def history_result(value):
     if not isinstance(value, dict):
-        raise InvalidMessage("Histórico inválido.")
+        raise InvalidMessage("Invalid history.")
     messages = value.get("messages")
     if not isinstance(messages, list) or len(messages) > 250:
-        raise InvalidMessage("Histórico inválido.")
+        raise InvalidMessage("Invalid history.")
     clean = []
     seen = set()
     remaining = 240000
     for entry in messages:
         if not isinstance(entry, dict) or type(entry.get("own")) is not bool:
-            raise InvalidMessage("Mensagem inválida.")
+            raise InvalidMessage("Invalid message.")
         message_id = field(entry.get("id"), "id", 1500)
         if not message_id or message_id in seen:
-            raise InvalidMessage("Identificador de mensagem inválido.")
+            raise InvalidMessage("Invalid message ID.")
         seen.add(message_id)
         clean.append({
             "id": message_id,
@@ -227,7 +227,7 @@ def history_result(value):
         if "images" in entry:
             images = entry["images"]
             if not isinstance(images, list) or len(images) > 4:
-                raise InvalidMessage("Imagens inválidas.")
+                raise InvalidMessage("Invalid images.")
             for image in images:
                 # Empty slots preserve image-only messages when pixels are unavailable.
                 jpeg_field(image, min(64000, remaining))

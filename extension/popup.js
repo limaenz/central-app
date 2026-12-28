@@ -5,32 +5,13 @@ const connection = document.getElementById("connection");
 const select = document.getElementById("select");
 const toggle = document.getElementById("enabled");
 const notice = document.getElementById("notice");
-const strings = {
-  en: {
-    install: "Installation ID", silent: "The extension did not respond.", paused: "Extension paused",
-    connected: "Connected to the local bridge", waiting: "Waiting for the local bridge",
-    bound: "Tab bound", unbound: "No tab bound", use: "Use this $1 tab", open: "Open a Teams or Outlook tab",
-    pause: "Pause extension", resume: "Resume extension", unconfirmed: "The extension did not confirm the change.",
-    denied: "Permission for this site was not granted."
-  },
-  pt: {
-    install: "Identificação para instalação", silent: "A extensão não respondeu.", paused: "Extensão pausada",
-    connected: "Conectada à ponte local", waiting: "Aguardando a ponte local",
-    bound: "Aba vinculada", unbound: "Sem aba vinculada", use: "Usar esta aba do $1", open: "Abra uma aba do Teams ou Outlook",
-    pause: "Pausar extensão", resume: "Ativar extensão", unconfirmed: "A extensão não confirmou a alteração.",
-    denied: "A permissão para esta origem não foi concedida."
-  },
-  es: {
-    install: "Identificación para la instalación", silent: "La extensión no respondió.", paused: "Extensión en pausa",
-    connected: "Conectada al puente local", waiting: "Esperando al puente local",
-    bound: "Pestaña vinculada", unbound: "Sin pestaña vinculada", use: "Usar esta pestaña de $1", open: "Abre una pestaña de Teams u Outlook",
-    pause: "Pausar extensión", resume: "Activar extensión", unconfirmed: "La extensión no confirmó el cambio.",
-    denied: "No se concedió el permiso para este sitio."
-  }
+const words = {
+  install: "Installation ID", silent: "The extension did not respond.", paused: "Extension paused",
+  connected: "Connected to the local bridge", waiting: "Waiting for the local bridge",
+  bound: "Tab bound", unbound: "No tab bound", use: "Use this $1 tab", open: "Open a Teams or Outlook tab",
+  pause: "Pause extension", resume: "Resume extension", unconfirmed: "The extension did not confirm the change.",
+  denied: "Permission for this site was not granted."
 };
-const language = navigator.language.slice(0, 2).toLowerCase();
-const words = strings[language] ?? strings.en;
-document.documentElement.lang = strings[language] ? language : "en";
 document.getElementById("install").textContent = words.install;
 let current;
 let currentPage;

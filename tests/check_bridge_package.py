@@ -27,10 +27,10 @@ def check(package, root):
         try:
             for _ in range(2):
                 if not select.select([process.stdout], [], [], 10)[0]:
-                    raise TimeoutError("A ponte não iniciou.")
+                    raise TimeoutError("The bridge did not start.")
                 line = process.stdout.readline().decode().strip()
-            if not re.fullmatch(r"API local em http://127\.0\.0\.1:\d+", line):
-                raise RuntimeError("Endereço local inesperado.")
+            if not re.fullmatch(r"Local API at http://127\.0\.0\.1:\d+", line):
+                raise RuntimeError("Unexpected local endpoint.")
             base = line.split()[-1]
             manifest = profile / ".config/google-chrome/NativeMessagingHosts/com.central_trabalho.bridge.json"
             registration = json.loads(manifest.read_text())
@@ -40,7 +40,7 @@ def check(package, root):
             client = build_opener(ProxyHandler({}))
             with client.open(base + "/v1/health", timeout=5) as response:
                 if json.load(response) != {"ok": True}:
-                    raise RuntimeError("Falha na verificação da ponte.")
+                    raise RuntimeError("Bridge verification failed.")
             try:
                 client.open(base + "/v1/inbox", timeout=5).close()
             except HTTPError as exc:
@@ -48,7 +48,7 @@ def check(package, root):
                 if exc.code != 401:
                     raise
             else:
-                raise RuntimeError("Acesso sem autenticação.")
+                raise RuntimeError("The bridge allowed unauthenticated access.")
         finally:
             process.terminate()
 

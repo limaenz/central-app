@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Central de Trabalho",
+  "name": "Central App",
   "version": "0.6.2",
-  "description": "Conecta uma aba do Teams ou Outlook à central local.",
+  "description": "Connects a Teams or Outlook tab to the local bridge.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "alarms", "nativeMessaging", "scripting", "storage"],
   "optional_host_permissions": [
@@ -13,5 +13,5 @@
     "https://outlook.cloud.microsoft/*"
   ],
   "background": { "service_worker": "background.js" },
-  "action": { "default_popup": "popup.html", "default_title": "Central de Trabalho" }
+  "action": { "default_popup": "popup.html", "default_title": "Central App" }
 }

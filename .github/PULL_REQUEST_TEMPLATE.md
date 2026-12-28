@@ -1,11 +1,11 @@
-## Mudança
+## Summary
 
-<!-- Descreva o comportamento alterado e vincule a issue, se houver. -->
+<!-- Describe the behavior change and link any related issue. -->
 
-## Como foi verificada
+## Verification
 
-<!-- Liste os comandos executados e os resultados. Se houve teste manual, informe o ambiente e o fluxo exercitado. -->
+<!-- List commands, results, and any manual test environment. -->
 
-## Revisão de dados
+## Data review
 
-- [ ] Relato, diff e anexos usam exemplos seguros para publicação. Dados de abas de trabalho, códigos, tokens e endereços privados foram removidos.
+- [ ] Code and attachments use examples safe for publication. Work data, tokens, pairing codes, and private addresses have been removed.

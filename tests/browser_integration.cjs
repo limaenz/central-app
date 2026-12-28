@@ -58,7 +58,7 @@ async function main() {
     await expectEventually(
       () => fetch(fixtureUrl + "/teams.html").catch(() => null),
       (response) => response?.ok,
-      "Servidor de páginas fictícias",
+      "Fixture server",
     );
     browser = await chromium.launchPersistentContext(profile, {
       executablePath: process.env.CHROMIUM_BIN,
@@ -241,7 +241,7 @@ async function main() {
     const catchUp = (await expectEventually(
       () => call("/v1/inbox?after=" + inbox.cursor),
       (result) => result.data.updates?.teams === 1,
-      "Recuperação do aviso durante pausa",
+      "Catch up on alerts after pause",
     )).data;
     assert.equal(catchUp.itemId, chat.id);
     assert.deepEqual((await call("/v1/inbox?after=" + catchUp.cursor)).data.updates, { teams: 0, outlook: 0 });
@@ -311,7 +311,7 @@ async function main() {
     const delivery = await expectEventually(
       () => call("/v1/replies/" + requestId),
       (result) => result.data.state && result.data.state !== "pending",
-      "Confirmação de envio",
+      "Reply confirmation",
     );
     assert.equal(delivery.data.state, "sent", JSON.stringify(delivery.data));
     assert.equal((await call("/v1/replies", reply)).data.state, "sent");
@@ -324,7 +324,7 @@ async function main() {
     }), { ok: true });
     await expectEventually(() => call("/v1/inbox"),
       (result) => result.data.items?.some((item) => item.id === chat.id && item.binding && item.binding !== chat.binding),
-      "Nova associação da mesma conversa");
+      "New binding for the same conversation");
     assert.equal((await call("/v1/history", { id: chat.id, binding: chat.binding })).status, 409);
     assert.equal((await call("/v1/replies", { ...reply, requestId: randomUUID() })).status, 409);
     assert.equal(await teams.getByText(reply.text, { exact: true }).count(), 1);
@@ -334,7 +334,7 @@ async function main() {
       (result) => result.data.sources?.teams === "unavailable" && result.data.sources?.outlook === "ready",
       "Fechamento de uma origem com a outra ainda conectada",
     );
-    console.log("OK: extensão, Native Messaging e HTTP com metadados, busca isolada, avisos, histórico, Outlook somente leitura e envio Teams idempotente e vinculado à aba.");
+    console.log("OK: extension, Native Messaging, and HTTP integration with metadata, isolated search, alerts, history, read-only Outlook, and idempotent Teams replies scoped to a linked tab.");
   } finally {
     if (browser) await browser.close();
     await stop(server);

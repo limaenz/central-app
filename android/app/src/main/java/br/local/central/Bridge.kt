@@ -119,7 +119,7 @@ class BridgeError(val status: Int, val code: String, message: String) : IOExcept
 class Bridge(private val endpoint: Endpoint, private val token: String? = null) {
     suspend fun pair(code: String): String {
         val candidate = request("/v1/pair", JSONObject().put("code", code)).getString("token")
-        if (candidate.isBlank()) throw IOException("O computador enviou uma autorização inválida")
+        if (candidate.isBlank()) throw IOException("The computer returned an invalid authorization")
         Bridge(endpoint, candidate).inbox(0)
         return candidate
     }
@@ -290,7 +290,7 @@ class Bridge(private val endpoint: Endpoint, private val token: String? = null) 
                 val json = if (bytes == null || bytes.isEmpty()) JSONObject() else try {
                     JSONObject(bytes.toString(Charsets.UTF_8))
                 } catch (_: Exception) {
-                    if (status in 200..299) throw IOException("O computador enviou uma resposta inválida")
+                    if (status in 200..299) throw IOException("The computer returned an invalid response")
                     JSONObject()
                 }
                 if (status !in 200..299) throw BridgeError(status, json.optString("code"),

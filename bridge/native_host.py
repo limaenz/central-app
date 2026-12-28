@@ -58,7 +58,7 @@ def main():
             threading.Thread(target=from_browser, args=(connection,), daemon=True).start()
             to_browser(connection)
     except OSError:
-        print("Central de Trabalho: serviço local indisponível.", file=sys.stderr)
+        print("Central App: local service unavailable.", file=sys.stderr)
         return 1
     return 0
 

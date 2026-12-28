@@ -71,7 +71,7 @@ def parse_date(value, name):
         return None
     literal = field(value, name, 10)
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", literal):
-        raise InvalidMessage("Data inválida.")
+        raise InvalidMessage("Invalid date.")
     return date.fromisoformat(literal)
 
 
@@ -82,10 +82,10 @@ class DateRange:
         self.start_instant = self.instant(data, "fromInstant", self.start)
         self.end_instant = self.instant(data, "toInstant", self.end)
         if self.start and self.end and self.start >= self.end:
-            raise InvalidMessage("Intervalo de datas inválido.")
+            raise InvalidMessage("Invalid date range.")
         if (self.start_instant is not None and self.end_instant is not None
                 and self.start_instant >= self.end_instant):
-            raise InvalidMessage("Intervalo de instantes inválido.")
+            raise InvalidMessage("Invalid timestamp range.")
         self.zone_name = field(data.get("timeZone"), "timeZone", 120, optional=True) or "UTC"
         self.zone = timezone.utc
         if (self.start and self.start_instant is None) or (self.end and self.end_instant is None):
@@ -93,7 +93,7 @@ class DateRange:
                 if self.zone_name != "UTC":
                     self.zone = ZoneInfo(self.zone_name)
             except ZoneInfoNotFoundError as exc:
-                raise InvalidMessage("Fuso horário indisponível.") from exc
+                raise InvalidMessage("Time zone is unavailable.") from exc
 
     @staticmethod
     def instant(data, name, associated_date):
@@ -101,7 +101,7 @@ class DateRange:
         if value is None:
             return None
         if associated_date is None or type(value) is not int or not -62135596800000 <= value <= 253402300799000:
-            raise InvalidMessage("Limite temporal inválido.")
+            raise InvalidMessage("Invalid time boundary.")
         return value
 
     def matches(self, item):
@@ -142,7 +142,7 @@ def cursor_key(token, signature):
         ):
             raise ValueError
     except (ValueError, TypeError, binascii.Error) as exc:
-        raise InvalidMessage("Cursor inválido.") from exc
+        raise InvalidMessage("Invalid cursor.") from exc
     return tuple(key)
 
 
@@ -165,7 +165,7 @@ class ItemQuery:
         self.sorting = enum(data.get("sort", "recent"), "sort", ("recent", "observed"))
         self.limit = data.get("limit", 50)
         if type(self.limit) is not int or not 1 <= self.limit <= 150:
-            raise InvalidMessage("Tamanho de página inválido.")
+            raise InvalidMessage("Invalid page size.")
         selector = [bindings, self.source, self.words, self.filters, self.sorting, *(
             data.get(name) for name in ("from", "to", "timeZone", "fromInstant", "toInstant")
         )]

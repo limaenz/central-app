@@ -1,14 +1,14 @@
 # Releases
 
-Alinhe a tag `vX.Y.Z`, o `versionName` do Android e `version` em `extension/manifest.json`, `extension/package.json` e `extension/package-lock.json`. Atualize os links de download nas duas versões do README. Incremente o `versionCode` e atualize o histórico. A distribuição usa o identificador `io.github.limaenz.centralapp`. O build de desenvolvimento usa o sufixo `.debug`. [Semantic Versioning](https://semver.org/lang/pt-BR/) · [Histórico de versões](../CHANGELOG.md)
+Keep the tag `vX.Y.Z`, Android `versionName`, and the versions in the extension manifest, package file, and lockfile in sync. Update the README download links and changelog, and increment Android `versionCode`. The official application ID is `io.github.limaenz.centralapp`. Development builds use the `.debug` suffix.
 
-## Preparar o commit
+## Prepare the commit
 
-Execute `scripts/package-release.sh --check vX.Y.Z` para verificar as versões e reproduzir cada ZIP duas vezes. A CI usa esse comando, testa a ponte no Linux e no Windows e compila e analisa o Android. A CI roda no commit e na tag com permissões de leitura. Registre o resultado dos testes em dispositivos reais e use pré-release enquanto o comportamento nas integrações estiver em validação.
+Run `scripts/package-release.sh --check vX.Y.Z` to check version consistency and reproducibility of the ZIPs. CI validates the bridge on Linux and Windows, runs the Chromium integration tests, and builds, tests, and lints Android. Record any physical device verification in the release notes.
 
-## Empacotar e assinar
+## Package and sign
 
-Use Linux, Git, JDK 17, Android SDK 36, Build Tools 36.0.0, Node.js e Python 3. Abra o checkout no commit aprovado, crie a tag anotada local e execute o script.
+Use Linux, Git, JDK 17, Android SDK 36, Build Tools 36.0.0, Node.js, and Python 3. Create an annotated tag for the validated commit and run the packaging script.
 
 ```sh
 tag=vX.Y.Z
@@ -17,33 +17,33 @@ git tag -a "$tag" -m "Central App $tag" "$commit"
 scripts/package-release.sh "$tag"
 ```
 
-Defina no ambiente os seguintes caminhos absolutos antes de executar o empacotamento.
+Set the following absolute paths in the environment before packaging.
 
-| Variável | Valor |
+| Variable | Value |
 | --- | --- |
-| `CENTRAL_ANDROID_SDK` | Diretório do SDK Android |
-| `CENTRAL_SIGNING_KEYSTORE` | Arquivo PKCS#12 original da distribuição |
-| `CENTRAL_SIGNING_PASSFILE` | Arquivo protegido com a senha |
-| `CENTRAL_SIGNING_ALIAS` | Alias opcional, com padrão `central-app` |
+| `CENTRAL_ANDROID_SDK` | Android SDK directory |
+| `CENTRAL_SIGNING_KEYSTORE` | Distribution PKCS#12 keystore |
+| `CENTRAL_SIGNING_PASSFILE` | Protected password file |
+| `CENTRAL_SIGNING_ALIAS` | Optional alias, defaults to `central-app` |
 
-Guarde a chave e a senha fora do checkout, com acesso restrito e cópia protegida. O mantenedor assina localmente. O script compila a árvore arquivada do commit indicado pela tag e confere a versão e o código do APK, o alinhamento e a assinatura. Os ZIPs usam ordem, permissões e horários fixos, com reprodução verificada no mesmo ambiente de empacotamento. [Assinatura do Android](https://developer.android.com/studio/publish/app-signing) · [Referência do apksigner](https://developer.android.com/tools/apksigner)
+Keep the keystore and password outside the checkout. The script builds from the tagged source archive and verifies APK version, alignment, and signature. ZIP metadata is fixed for reproducibility.
 
-O certificado público do APK distribuído desde a v0.1.0 tem SHA-256 `8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed`. Com o identificador oficial, o script exige esse certificado para que instalações anteriores do APK oficial aceitem a atualização. [APK original no GitHub Releases](https://github.com/limaenz/central-app/releases/tag/v0.1.0)
+The official signing certificate has SHA-256 `8e87a92f8076c0ad197865d77676518e44c75c1178314a8e1295cfab5381d2ed`. The script requires this certificate for the official application ID.
 
-O APK oficial e a variante local `optimized` usam as mesmas regras R8. Apenas o APK de distribuição recebe a assinatura oficial. O script guarda o mapeamento R8 em `artifacts/mapping/<tag>/<commit>/mapping.txt` para investigar falhas da versão publicada. Esse arquivo fica fora dos downloads.
+The release and local `optimized` variant use the same R8 configuration. Release mapping files are stored in `artifacts/mapping/<tag>/<commit>/mapping.txt` for crash diagnosis. Keep them outside the public downloads.
 
-### Versão própria
+### Custom builds
 
-Um fork precisa de identificador e chave próprios. Assim o Android instala os dois aplicativos lado a lado. Defina também as variáveis abaixo.
+Use a separate application ID and signing key for a fork so it can be installed alongside the official app.
 
-| Variável | Valor |
+| Variable | Value |
 | --- | --- |
-| `CENTRAL_APPLICATION_ID` | Identificador do seu app, como `org.example.central` |
-| `CENTRAL_SIGNING_CERTIFICATE` | SHA-256 do seu certificado. Opcional na primeira versão, quando o script mostra o valor para você guardar |
+| `CENTRAL_APPLICATION_ID` | Custom application ID |
+| `CENTRAL_SIGNING_CERTIFICATE` | Signing certificate SHA-256. Optional for the first release. |
 
-Para compilar sem o script, use `./gradlew :app:assembleDebug -Pcentral.applicationId=org.example.central`.
+For a debug build, use `./gradlew :app:assembleDebug -Pcentral.applicationId=org.example.central`.
 
-Os cinco arquivos ficam em `dist/<tag>/`.
+Find the five files in `dist/<tag>/`.
 
 - `central-app-<tag>.apk`
 - `central-app-<tag>-chromium.zip`
@@ -51,9 +51,9 @@ Os cinco arquivos ficam em `dist/<tag>/`.
 - `central-app-<tag>-bridge.zip`
 - `SHA256SUMS`
 
-## Verificar e publicar
+## Verify and publish
 
-Envie a tag anotada ao GitHub, confira o commit apontado pelo servidor e confirme a CI desse commit. Aponte `notes_file` para um arquivo com o SHA e as notas da versão.
+Push the annotated tag, verify the remote commit and CI result, and prepare English release notes in `notes_file`.
 
 ```sh
 git push origin "refs/tags/$tag"
@@ -64,9 +64,9 @@ gh release create "$tag" --verify-tag --draft --title "Central App $tag" \
   "dist/$tag/central-app-$tag-firefox.zip" "dist/$tag/central-app-$tag-bridge.zip" "dist/$tag/SHA256SUMS"
 ```
 
-Inclua `--prerelease` na criação apenas para uma versão de pré-lançamento. Ao publicar uma versão estável, marque-a como a versão mais recente.
+Use `--prerelease` when applicable. Mark stable releases as latest.
 
-Confirme os cinco arquivos da release e compare uma cópia dos ativos com o manifesto local.
+Download the draft assets and compare them with the local checksums.
 
 ```sh
 verification=$(mktemp -d)
@@ -75,6 +75,6 @@ cmp "dist/$tag/SHA256SUMS" "$verification/SHA256SUMS"
 (cd "$verification" && sha256sum -c SHA256SUMS)
 ```
 
-Publique o rascunho com `gh release edit "$tag" --draft=false` e repita a verificação dos ativos publicados.
+Publish using `gh release edit "$tag" --draft=false` and repeat the download verification.
 
-Ao instalar uma atualização no Android, confira os hashes com `sha256sum -c SHA256SUMS`. O Android também verifica a assinatura antes de aplicar a atualização. [Assinatura do Android](https://developer.android.com/studio/publish/app-signing)
+Run `sha256sum -c SHA256SUMS` before installing. Android also verifies the APK signature during the update.

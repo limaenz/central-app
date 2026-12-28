@@ -85,42 +85,42 @@
 
   function validateCommand(command) {
     if (!command || command.type !== "command" || typeof command.requestId !== "string" ||
-        !/^[A-Za-z0-9-]{1,80}$/.test(command.requestId)) return "Operação inválida.";
+        !/^[A-Za-z0-9-]{1,80}$/.test(command.requestId)) return "Invalid operation.";
     if (command.binding !== undefined && (typeof command.binding !== "string" ||
-        !/^[A-Za-z0-9_-]{1,100}$/.test(command.binding))) return "Vínculo de aba inválido.";
+        !/^[A-Za-z0-9_-]{1,100}$/.test(command.binding))) return "Invalid tab binding.";
     if (command.action === "search") {
       if (typeof command.source !== "string" || !Object.hasOwn(sources, command.source) || typeof command.query !== "string" ||
-          command.query.length > 300 || !text(command.query, 300)) return "Busca inválida.";
+          command.query.length > 300 || !text(command.query, 300)) return "Invalid search.";
       return null;
     }
     if (command.action === "refresh") {
       return typeof command.source === "string" && Object.hasOwn(sources, command.source) && command.binding
-        ? null : "Origem ou vínculo inválido.";
+        ? null : "Invalid source or binding.";
     }
     const target = parseId(command.id);
-    if (!target) return "Destino inválido.";
+    if (!target) return "Invalid destination.";
     if (command.action === "image") {
       return target.source === "teams" && command.binding && typeof command.messageId === "string" &&
         /^[A-Za-z0-9_:.+=%@~-]{1,240}$/.test(command.messageId) &&
         Number.isInteger(command.index) && command.index >= 0 && command.index < 4 &&
         Number.isInteger(command.edge) && command.edge >= 1 && command.edge <= 2048
-        ? null : "Imagem inválida.";
+        ? null : "Invalid image.";
     }
     if (command.action === "history") {
       if (command.before !== undefined && command.before !== null &&
           (typeof command.before !== "string" || command.before.length > 360)) {
-        return "Cursor de histórico inválido.";
+        return "Invalid history cursor.";
       }
       return null;
     }
     if (command.action === "reply") {
-      if (target.source !== "teams") return "O Outlook está disponível somente para leitura.";
+      if (target.source !== "teams") return "Outlook is read-only.";
       if (typeof command.text !== "string" || command.text.length > 4000 || !body(command.text)) {
         return "Resposta vazia ou longa demais.";
       }
       return null;
     }
-    return "Operação desconhecida.";
+    return "Unknown operation.";
   }
 
   globalThis.CentralContract = Object.freeze({
