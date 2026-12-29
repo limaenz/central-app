@@ -12,9 +12,9 @@ The app opens turned off. One button connects everything, and both connecting an
 
 Conversation and email lists are newest first. The inbox and open threads refresh automatically and show when each source was last checked. Teams chat history is oldest first and opens at the latest message.
 
-## [Downloads v0.6.3](https://github.com/limaenz/central-app/releases/tag/v0.6.3)
+## [Downloads v0.6.4](https://github.com/limaenz/central-app/releases/tag/v0.6.4)
 
-[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.3/central-app-v0.6.3.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.3/central-app-v0.6.3-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.3/central-app-v0.6.3-firefox.zip) · [Bridge](https://github.com/limaenz/central-app/releases/download/v0.6.3/central-app-v0.6.3-bridge.zip) · [Source](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.3.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.3/SHA256SUMS)
+[Android APK](https://github.com/limaenz/central-app/releases/download/v0.6.4/central-app-v0.6.4.apk) · [Chromium / Edge](https://github.com/limaenz/central-app/releases/download/v0.6.4/central-app-v0.6.4-chromium.zip) · [Firefox](https://github.com/limaenz/central-app/releases/download/v0.6.4/central-app-v0.6.4-firefox.zip) · [Bridge](https://github.com/limaenz/central-app/releases/download/v0.6.4/central-app-v0.6.4-bridge.zip) · [Source](https://github.com/limaenz/central-app/archive/refs/tags/v0.6.4.zip) · [SHA256SUMS](https://github.com/limaenz/central-app/releases/download/v0.6.4/SHA256SUMS)
 
 Search loaded messages by author or text. The arrows move between matches and keep the surrounding conversation visible. Closing search restores your reading position.
 

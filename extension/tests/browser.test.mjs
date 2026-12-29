@@ -1084,3 +1084,53 @@ test("Teams keeps monitoring a rendered rail behind an accessibility overlay", a
     assert.deepEqual(snapshot.items.map(item => item.id), [teamId]);
   });
 });
+
+test("explicit Teams history and image reads recover from the account menu", async () => {
+  await launch(async browser => {
+    const tab = await page(browser, "teams", "https://teams.cloud.microsoft");
+    await tab.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 900;
+      canvas.height = 100;
+      document.querySelector('[role="log"]').insertAdjacentHTML("beforeend",
+        `<div data-tid="chat-pane-message" data-mid="account-photo"><img src="${canvas.toDataURL()}"></div>`);
+      window.coverChat = () => {
+        const shell = document.querySelector("main").parentElement;
+        const menu = document.createElement("div");
+        menu.setAttribute("role", "dialog");
+        menu.dataset.tid = "me-control-menu-dialog";
+        menu.innerHTML = '<button data-tid="me-control-sign-out-button">Sign out</button>';
+        shell.setAttribute("aria-hidden", "true");
+        const trigger = document.createElement("button");
+        trigger.dataset.tid = "me-control-avatar-trigger";
+        trigger.setAttribute("aria-expanded", "true");
+        trigger.textContent = "Account";
+        shell.after(trigger, menu);
+        trigger.addEventListener("click", () => {
+          trigger.remove();
+          menu.remove();
+          setTimeout(() => shell.removeAttribute("aria-hidden"), 150);
+        });
+      };
+      Object.defineProperty(document, "hasFocus", {configurable: true, value: () => false});
+      await extensionMessage({ central: "v9:start", name: "teams", binding: "test" });
+      window.coverChat();
+    });
+    const probe = await command(tab, teamId, "history", { probe: "account-photo" });
+    assert.equal(probe.ok, false);
+    assert.equal(await tab.locator('[data-tid="me-control-menu-dialog"]').count(), 1);
+    const history = await command(tab, teamId, "history");
+    assert.equal(history.ok, true, history.error);
+    assert.match(history.result.messages.find(message => message.id === "account-photo").images[0], /^\/9j\//);
+    await tab.evaluate(() => window.coverChat());
+    const photo = await command(tab, teamId, "image", { binding: "test", messageId: "account-photo", index: 0, edge: 1080 });
+    assert.equal(photo.ok, true, photo.error);
+    assert.match(photo.result.image, /^\/9j\//);
+    await tab.evaluate(() => {
+      window.coverChat();
+      Object.defineProperty(document, "hasFocus", { value: () => true });
+    });
+    await command(tab, teamId, "history");
+    assert.equal(await tab.locator('[data-tid="me-control-menu-dialog"]').count(), 1);
+  });
+});

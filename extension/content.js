@@ -3,7 +3,7 @@
 
   // A newer worker can replace the reader in place, without navigating Teams.
   const previousReader = globalThis.CentralContentLoaded;
-  if (previousReader?.revision === 12) return;
+  if (previousReader?.revision === 18) return;
   previousReader?.dispose?.();
 
   const api = globalThis.browser ?? globalThis.chrome;
@@ -1087,7 +1087,7 @@
     if (!control || (anchor && hrefRef(anchor, current) !== target.ref)) {
       throw new Error("The browser did not expose a verified control for opening this item.");
     }
-    if (reading && getRow()?.element !== row.element) throw new Error("A lista mudou durante a leitura.");
+    if (reading && getRow()?.element !== row.element) throw new Error("The conversation list changed during the read.");
     const previous = reading ? new Set(matches(document, current.spec.message).map(messageId).filter(Boolean)) : null;
     control.click();
     const opened = await waitFor(() => {
@@ -1280,7 +1280,7 @@
     const media = new Map();
     let settled = true;
     let messages = await waitFor(() => {
-      if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+      if (!ensurePanel()) throw new Error("The conversation changed during the read.");
       if (panel.matches('[aria-busy="true"]') || panel.querySelector(
         '[data-tid="message-pane-list-viewport"][aria-busy="true"],[role="log"][aria-busy="true"]'
       )) return null;
@@ -1312,7 +1312,7 @@
       const loaded = readTeams(panel, spec, media);
       return loaded.length ? loaded : null;
     }, 4000);
-    if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+    if (!ensurePanel()) throw new Error("The conversation changed during the read.");
     if (!messages) throw unshown("Teams has not displayed identifiable messages.");
     const resultPage = (rows, before = null, hasEarlier = true, limit = 25) => {
       const result = page(rows, before, hasEarlier, limit);
@@ -1340,7 +1340,7 @@
       if ([...media.values()].some(images => images.some(img => !img.complete))) {
         await waitFor(() => !ensurePanel() ||
           [...media.values()].every(images => images.every(img => img.complete)), 600);
-        if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+        if (!ensurePanel()) throw new Error("The conversation changed during the read.");
         media.clear();
         messages = readTeams(panel, spec, media);
         if (!messages.length) throw new Error("History is unavailable.");
@@ -1358,12 +1358,12 @@
         const first = messages[0].id;
         history.scrollTop = 0;
         const more = await waitFor(() => {
-          if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+          if (!ensurePanel()) throw new Error("The conversation changed during the read.");
           media.clear();
           const loaded = readTeams(panel, spec, media);
           return loaded.length && loaded[0].id !== first ? loaded : null;
         }, 1100);
-        if (!ensurePanel()) throw new Error("A conversa mudou durante a leitura.");
+        if (!ensurePanel()) throw new Error("The conversation changed during the read.");
         if (!more) {
           media.clear();
           return resultPage(readTeams(panel, spec, media), command.before, false);
@@ -1431,6 +1431,19 @@
     return { state: "uncertain", error: "The page has not confirmed the new message." };
   }
 
+  async function dismissTeamsAccountMenu(current) {
+    if (session() !== current || document.hasFocus() || blockedBySearch(current) || listFor(current)) return;
+    const dialogs = [...document.querySelectorAll('[data-tid="me-control-menu-dialog"]')]
+      .filter(node => node.getClientRects().length);
+    const triggers = [...document.querySelectorAll('button[data-tid="me-control-avatar-trigger"][aria-expanded="true"]')]
+      .filter(node => !node.disabled && node.getAttribute("aria-disabled") !== "true" && node.getClientRects().length);
+    if (dialogs.length !== 1 || triggers.length !== 1 || dialogs[0].contains(triggers[0])) return;
+    // The verified avatar toggle dismisses the menu. Never click its entries.
+    triggers[0].click();
+    await waitFor(() => session() !== current || document.hasFocus() ||
+      ((!dialogs[0].isConnected || !dialogs[0].getClientRects().length) && listFor(current)), 1200);
+  }
+
   async function run(command) {
     const error = validateCommand(command);
     if (error) return { ok: false, error };
@@ -1447,6 +1460,10 @@
     busy = true;
     try {
       await gathering;
+      if (current.name === "teams" &&
+          (command.action === "image" || (command.action === "history" && command.probe === undefined))) {
+        await dismissTeamsAccountMenu(current);
+      }
       if (command.action === "refresh") {
         const confirmed = await publish(true, true, true);
         return confirmed ? { ok: true } : { ok: false, error: "The tab did not display an available list." };
@@ -1470,7 +1487,7 @@
     if (!message || sender.id !== api.runtime.id) return false;
     // Accept legacy envelopes until the worker restarts. New envelopes bypass
     // the previous generation's listener, even if the page still contains it.
-    const action = message.central?.replace(/^v[2345]:/, "");
+    const action = message.central?.replace(/^v[23459]:/, "");
     if (action === "start") {
       start(message.name, message.binding, message.reset);
       reply({ ok: true, binding: active?.binding });
@@ -1485,7 +1502,7 @@
   }
   api.runtime.onMessage.addListener(listener);
   globalThis.CentralContentLoaded = {
-    revision: 12,
+    revision: 18,
     dispose() {
       stop();
       api.runtime.onMessage.removeListener(listener);

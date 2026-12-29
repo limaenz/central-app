@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.4](https://github.com/limaenz/central-app/releases/tag/v0.6.4) — 2026-12-29
+
+- Restore Teams history and image reads when the account menu covers the linked chat. For an explicit read in the background, dismiss the verified menu and wait for the chat list to return.
+
 ## [0.6.3](https://github.com/limaenz/central-app/releases/tag/v0.6.3) — 2026-12-28
 
 - Use US English throughout the Android app, extension, bridge, and repository documentation.

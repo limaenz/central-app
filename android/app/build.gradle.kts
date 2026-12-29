@@ -20,8 +20,8 @@ android {
         applicationId = providers.gradleProperty("central.applicationId").getOrElse("io.github.limaenz.centralapp")
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.3"
+        versionCode = 11
+        versionName = "0.6.4"
     }
 
     buildTypes {
